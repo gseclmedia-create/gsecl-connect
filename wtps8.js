@@ -7,7 +7,7 @@
 
 const U8 = {data: null, busy: false, err: '', at: 0, cat: 'gen', q: '', live: true, timer: 0, tr: {}, trBusy: {}, hours: 24, kpi: 'load',
   acc: null, accBusy: false, granted: false, reason: '', view: 'live', ref: null, refBusy: false, refOpen: false, refMsg: '', refErr: false};
-try { U8.view = localStorage.getItem('u8view') === 'perf' ? 'perf' : 'live'; } catch (e) { /* live */ }
+try { U8.view = ['trend', 'sys', 'perf'].includes(localStorage.getItem('u8view')) ? localStorage.getItem('u8view') : 'over'; } catch (e) { /* live */ }
 try { U8.live = localStorage.getItem('u8live') !== '0'; U8.hours = +localStorage.getItem('u8hours') || 24; U8.kpi = localStorage.getItem('u8kpi') || 'load'; } catch (e) { /* defaults */ }
 const U8_RANGES = [[6, '6 h'], [24, '24 h'], [72, '3 days'], [168, '7 days'], [720, '30 days']];
 // The tiles (in the order shown) and the decimals of each figure.
@@ -47,6 +47,7 @@ const u8Day = t => { const d = new Date(t); return d.getDate() + ' ' + ['Jan', '
   .u8m .off{color:var(--muted)}.u8r{display:flex;align-items:center;gap:8px;padding:7px 0;border-bottom:1px solid var(--line);font-size:12.5px}.u8r:last-child{border-bottom:0}
   .u8r .n{flex:1;min-width:0}.u8r .b{flex:0 0 64px;height:5px;border-radius:3px;background:var(--line);overflow:hidden}.u8r .b i{display:block;height:100%;background:var(--accent);border-radius:3px}
   .u8r .x{font-weight:700;font-variant-numeric:tabular-nums;min-width:56px;text-align:right}.u8r .un{color:var(--muted);font-size:11px;min-width:50px}`;
+  st.textContent += '.u8g{font-size:12px;font-weight:700;color:var(--muted);margin:2px 2px 6px}.u8b{width:100%;border:0;border-bottom:1px solid var(--line);background:none;font:inherit;font-size:12.5px;color:inherit;text-align:left;cursor:pointer}.u8wrap{display:flex;flex-wrap:wrap;gap:6px}.u8read{font-size:12px;color:var(--muted);min-height:18px;margin-bottom:4px}.u8multi{display:block;touch-action:pan-y}';
   document.head.appendChild(st);
 })();
 
@@ -140,44 +141,95 @@ function u8Stamp() {
   el.textContent = U8.busy ? 'Reading…' : t ? 'Read at ' + t + (U8.live ? ' · live every 15 s' : ' · live off') : '';
 }
 
+/** A block of the page: redrawn only when what it shows has changed (the page is read again every 15 seconds). */
+const U8_HTML = {};
+function u8Set(id, html) { const el = $(id); if (!el || (U8_HTML[id] === html && el.childElementCount)) return; U8_HTML[id] = html; el.innerHTML = html; }
+const U8_GROUPS = [['Steam & boiler', ['ms_t', 'ms_p', 'hrh_t', 'ms_f', 'fw_f']], ['Combustion', ['coal', 'spc', 'air', 'o2', 'aph']], ['Cycle', ['vac', 'eff', 'hr']], ['Generator', ['freq', 'pf', 'mvar']], ['Emissions', ['sox', 'nox', 'dust']]];
+const U8_COL = ['#7c3aed', '#f59e0b', '#0ea5e9'];
+U8.cmp = (() => { try { const a = JSON.parse(localStorage.getItem('u8cmp') || '[]'); return Array.isArray(a) && a.length ? a.slice(0, 3) : ['load', 'coal']; } catch (e) { return ['load', 'coal']; } })();
+/** How a figure stands against its own last 24 hours: mean, spread, change in the last hour, how unusual it is now. */
+function u8Stat(k, hours) {
+  const d = U8.tr[hours || 24], key = k + '|' + (hours || 24) + '|' + (d ? d.at : 0), m = U8.memo || (U8.memo = {});
+  if (!m[key]) { const pts = u8Series(k, hours || 24), v = pts.map(p => p[1]), n = v.length, avg = n ? v.reduce((a, b) => a + b, 0) / n : null, sd = n ? Math.sqrt(v.reduce((a, b) => a + (b - avg) ** 2, 0) / n) : null;
+    if (Object.keys(m).length > 200) U8.memo = {};
+    (U8.memo)[key] = m[key] = {pts, n, avg, sd, min: n ? v.reduce((a, b) => Math.min(a, b)) : null, max: n ? v.reduce((a, b) => Math.max(a, b)) : null, ago: pts.filter(p => p[0] <= Date.now() - 3600e3).pop() || null, spark: u8Spark(u8Thin(pts, 60))}; }
+  return m[key];
+}
+/** At most n points, keeping the peaks and dips. */
+function u8Thin(pts, n) {
+  if (pts.length <= n) return pts;
+  const out = [], w = pts.length / (n / 2);
+  for (let i = 0; i < n / 2; i++) { const l = pts.slice(Math.floor(i * w), Math.floor((i + 1) * w)); if (!l.length) continue; let a = l[0], b = l[0]; l.forEach(p => { if (p[1] < a[1]) a = p; if (p[1] > b[1]) b = p; }); out.push(...(a[0] < b[0] ? [a, b] : a === b ? [a] : [b, a])); }
+  return out;
+}
+const u8Z = k => { const q = u8Kpi(k), t = u8Stat(k); return q && q.v !== null && q.v !== undefined && t.n > 24 && t.sd > Math.abs(t.avg) * 0.0005 ? (q.v - t.avg) / t.sd : null; };
+
 function u8Render() {
   const box = $('u8Body'); if (!box) return;
   const ae = document.activeElement;
   if (ae && ae.dataset && ae.dataset.u8ref !== undefined && box.contains(ae)) return u8Stamp();   // typing a reference value: no redraw
-  const back = '<div class="chips" style="margin-bottom:8px"><button class="chip" data-u8="back">‹ Connect</button></div>';
-  if (!u8Can()) { box.innerHTML = back + u8AccessHtml(); return; }
-  const d = U8.data;
-  if (!d) { box.innerHTML = back + (U8.err ? `<div class="alert err"><span>⚠</span><span>${esc(U8.err)}</span></div>` : '<div class="sk" style="height:230px;border-radius:16px;margin-bottom:12px"></div><div class="sk" style="height:200px"></div>'); return; }
-  const kv = k => (u8Kpi(k) || {}).v, sel = u8Kpi(U8.kpi) || u8Kpi('load');
-  const s24 = k => u8Series(k, 24), pts = u8Series(sel.k, U8.hours);
-  const stat = pts.length ? {min: Math.min(...pts.map(p => p[1])), max: Math.max(...pts.map(p => p[1])), avg: pts.reduce((t, p) => t + p[1], 0) / pts.length} : null;
-  const delta = k => { const s = s24(k), v = kv(k); if (s.length < 3 || v === null || v === undefined) return ''; const ago = s.filter(p => p[0] <= Date.now() - 3600e3).pop(); if (!ago) return '';
-    const dv = v - ago[1], same = Math.abs(dv) < Math.max(Math.abs(v) * 0.002, 1e-3); return `<span class="d" style="color:${same ? 'var(--muted)' : dv > 0 ? '#16a34a' : '#dc2626'}">${same ? '→ steady' : (dv > 0 ? '▲ ' : '▼ ') + u8F(Math.abs(dv), k)} · 1 h</span>`; };
-  const tile = k => { const q = u8Kpi(k); if (!q) return '';
-    return `<button class="u8t ${sel.k === k ? 'on' : ''}" data-u8kpi="${k}"><div class="l">${esc(q.label)}</div><div class="v">${u8F(q.v, k)} <span class="u">${esc(q.u)}</span></div>${delta(k)}${u8Spark(s24(k))}</button>`; };
-  box.innerHTML = back + `<div class="u8hero">
-      <div class="row"><h2>WTPS Unit 8 <span class="sub">· 800 MW · live plant parameters</span></h2>
-        <button data-u8="live">${U8.live ? '● Live' : 'Live off'}</button><button data-u8="ref" aria-label="Read now">↻</button></div>
-      <div class="sub" id="u8Stamp" style="margin-top:2px"></div>
-      ${U8.err ? `<div style="background:rgba(220,38,38,.3);border-radius:8px;padding:6px 8px;margin-top:6px;font-size:12px">⚠ ${esc(U8.err)}</div>` : ''}
-      <div style="display:flex;gap:10px;align-items:center;margin-top:6px;flex-wrap:wrap;justify-content:center"><div style="flex:none">${u8Gauge(kv('load'))}</div>
-        <div class="hs" style="flex:1;min-width:190px">
-          <div><span>MS temp.</span><b>${u8F(kv('ms_t'), 'ms_t')}</b> °C</div><div><span>MS press.</span><b>${u8F(kv('ms_p'), 'ms_p')}</b></div><div><span>Coal flow</span><b>${u8F(kv('coal'), 'coal')}</b> t/h</div>
-          <div><span>Frequency</span><b>${u8F(kv('freq'), 'freq')}</b> Hz</div><div><span>Reactive</span><b>${u8F(kv('mvar'), 'mvar')}</b> MVAr</div><div><span>Sp. coal</span><b>${u8F(kv('spc'), 'spc')}</b> kg/kWh</div></div></div>
-    </div>
-    <div class="seg" style="grid-template-columns:1fr 1fr;margin-bottom:12px"><button class="${U8.view !== 'perf' ? 'on' : ''}" data-u8view="live">Live parameters</button><button class="${U8.view === 'perf' ? 'on' : ''}" data-u8view="perf">Performance &amp; losses</button></div>
-    <div class="card" id="u8TrendCard"><h2 style="display:flex;align-items:baseline;gap:6px">${esc(sel.label)} <span class="muted" style="font-weight:500;font-size:12px">${esc(sel.u)}</span>
-        <span style="margin-left:auto;font-size:18px;font-weight:800;font-variant-numeric:tabular-nums">${u8F(sel.v, sel.k)}</span></h2>
-      <div class="u8cats">${U8_RANGES.map(([h, l]) => `<button class="chip ${U8.hours === h ? 'on' : ''}" data-u8h="${h}">${l}</button>`).join('')}</div>
-      ${u8Chart(pts, sel.k, sel.u, U8.hours)}
-      ${stat ? `<div class="vals num" style="display:flex;justify-content:space-between;gap:6px;font-size:12px;margin-top:4px"><span>Min <b>${u8F(stat.min, sel.k)}</b></span><span>Avg <b>${u8F(stat.avg, sel.k)}</b></span><span>Max <b>${u8F(stat.max, sel.k)}</b></span><span class="muted">${pts.length} points</span></div>` : ''}
-      <div class="note-src">Tap a figure below for its trend.</div></div>
-    ${U8.view === 'perf' ? `<div class="u8tiles">${U8_PERF_TILES.map(tile).join('')}</div>${u8PerfHtml(d.perf)}` : `<div class="u8tiles">${U8_TILES.map(tile).join('')}</div>
-    <div class="u8cats" id="u8Cats">${d.cats.map(c => `<button class="chip ${c.key === U8.cat && !U8.q ? 'on' : ''}" data-u8cat="${c.key}">${U8_ICON[c.key] || ''} ${esc(U8_SHORT[c.key] || c.title)} <span class="muted" style="font-size:10.5px">${c.rows.length}</span></button>`).join('')}</div>
-    <input class="search" id="u8Q" type="search" placeholder="Search all ${d.count || ''} parameters (e.g. bearing, mill C, silica)" value="${esc(U8.q)}" style="margin:0 0 10px">
-    <div id="u8List"></div>`}`;
-  u8Stamp(); if (U8.view !== 'perf') u8List();
+  const back = '<div class="chips" style="margin-bottom:8px"><button class="chip" data-u8="back">‹ Connect</button></div>', d = U8.data;
+  if (!u8Can() || !d) { box.dataset.k = ''; box.innerHTML = back + (!u8Can() ? u8AccessHtml() : U8.err ? `<div class="alert err"><span>⚠</span><span>${esc(U8.err)}</span></div>` : '<div class="sk" style="height:230px;border-radius:16px;margin-bottom:12px"></div><div class="sk" style="height:200px"></div>'); return; }
+  if (box.dataset.k !== U8.view) {                                  // the frame of the view: only when it is opened
+    box.dataset.k = U8.view; Object.keys(U8_HTML).forEach(k => delete U8_HTML[k]);
+    const body = {over: '<div id="u8Now"></div><div id="u8Groups"></div><div id="u8Mini"></div>', trend: '<div id="u8Pick"></div><div id="u8Tr"></div><div id="u8Ana"></div>', perf: '<div id="u8Perf"></div>',
+      sys: `<div class="u8cats" id="u8Cats">${d.cats.map(c => `<button class="chip ${c.key === U8.cat && !U8.q ? 'on' : ''}" data-u8cat="${c.key}">${U8_ICON[c.key] || ''} ${esc(U8_SHORT[c.key] || c.title)} <span class="muted" style="font-size:10.5px">${c.rows.length}</span></button>`).join('')}</div>
+        <input class="search" id="u8Q" type="search" placeholder="Search all ${d.count || ''} parameters (e.g. bearing, mill C, silica)" value="${esc(U8.q)}" style="margin:0 0 10px"><div id="u8List"></div>`}[U8.view];
+    box.innerHTML = back + `<div id="u8Hero"></div><div class="seg" style="grid-template-columns:repeat(4,1fr);margin-bottom:12px">${[['over', 'Overview'], ['trend', 'Analysis'], ['sys', 'Systems'], ['perf', 'Losses']].map(([k, l]) => `<button class="${U8.view === k ? 'on' : ''}" data-u8view="${k}">${l}</button>`).join('')}</div>` + body;
+  }
+  const kv = k => (u8Kpi(k) || {}).v;
+  u8Set('u8Hero', `<div class="u8hero"><div class="row"><h2>WTPS Unit 8 <span class="sub">· 800 MW</span></h2><button data-u8="live">${U8.live ? '● Live' : 'Live off'}</button><button data-u8="ref" aria-label="Read now">↻</button></div>
+    <div class="sub" id="u8Stamp" style="margin-top:2px"></div>${U8.err ? `<div style="background:rgba(220,38,38,.3);border-radius:8px;padding:6px 8px;margin-top:6px;font-size:12px">⚠ ${esc(U8.err)}</div>` : ''}
+    <div style="display:flex;gap:10px;align-items:center;margin-top:6px;flex-wrap:wrap;justify-content:center"><div style="flex:none">${u8Gauge(kv('load'))}</div><div class="hs" style="flex:1;min-width:190px">${[['Heat rate', d.perf && d.perf.unit ? fmt(d.perf.unit.hr, 0) : u8F(kv('hr'), 'hr'), 'kcal/kWh'], ['Boiler eff.', d.perf && d.perf.boiler ? fmt(d.perf.boiler.eff, 2) : '—', '%'], ['Loss now', d.perf && d.perf.ok ? '₹' + fmt(d.perf.total_lakh, 2) : '—', 'lakh/day'], ['MS temp.', u8F(kv('ms_t'), 'ms_t'), '°C'], ['Coal', u8F(kv('coal'), 'coal'), 't/h'], ['Sp. coal', u8F(kv('spc'), 'spc'), 'kg/kWh']].map(x => `<div><span>${x[0]}</span><b>${x[1]}</b> ${x[2]}</div>`).join('')}</div></div></div>`);
+  u8Stamp();
+  if (U8.view === 'over') u8Over(d); else if (U8.view === 'trend') u8Analysis(); else if (U8.view === 'sys') u8List(); else u8Set('u8Perf', u8PerfHtml(d.perf));
 }
+/** Overview: what needs a look, what is moving, every headline figure by plant area. */
+function u8Over(d) {
+  const ck = d.perf && d.perf.checks ? d.perf.checks.filter(x => x.st !== 'ok').sort((a, b) => (a.st === 'alert' ? 0 : 1) - (b.st === 'alert' ? 0 : 1)) : [], odd = U8_TILES.map(k => ({k, z: u8Z(k)})).filter(x => x.z !== null && Math.abs(x.z) >= 2.5).sort((a, b) => Math.abs(b.z) - Math.abs(a.z)).slice(0, 6);
+  const top = d.perf && d.perf.ok ? d.perf.losses.filter(x => x.kcal > 0.5).slice().sort((a, b) => b.kcal - a.kcal).slice(0, 3) : [];
+  u8Set('u8Now', `<div class="card"><h2>Needs a look <span class="more muted" style="font-weight:500;font-size:11.5px">${ck.length + odd.length ? ck.length + odd.length + ' points' : ''}</span></h2>
+    ${ck.slice(0, 8).map(x => { const [c, l] = u8St(x.st); return `<div class="u8r" style="align-items:flex-start"><span style="flex:none;margin-top:4px;width:9px;height:9px;border-radius:50%;background:${c}" title="${l}"></span><div class="n"><b>${esc(x.what)}</b><div class="muted" style="font-size:11px">${esc([x.area, x.tip].filter(Boolean).join(' · '))}</div></div><div class="x" style="color:${c}">${esc(typeof x.v === 'number' ? fmt(x.v, Math.abs(x.v) >= 100 ? 0 : 2) : x.v)}</div><div class="un">${esc(x.u)}</div></div>`; }).join('')}
+    ${odd.map(x => { const q = u8Kpi(x.k), t = u8Stat(x.k); return `<button class="u8r u8b" data-u8kpi="${x.k}"><span style="flex:none;width:9px;height:9px;border-radius:50%;background:#7c3aed"></span><div class="n"><b>${esc(q.label)}</b> unusually ${x.z > 0 ? 'high' : 'low'}<div class="muted" style="font-size:11px">24 h average ${u8F(t.avg, x.k)}, usual band ${u8F(t.avg - 2 * t.sd, x.k)} – ${u8F(t.avg + 2 * t.sd, x.k)}</div></div><div class="x">${u8F(q.v, x.k)}</div><div class="un">${esc(q.u)}</div></button>`; }).join('')}
+    ${ck.length + odd.length ? '' : '<div class="empty">Every check is in order and no figure is away from its last 24 hours.</div>'}</div>
+    ${top.length ? `<div class="card"><h2>Largest losses now</h2>${vzBars(top.map(x => ({k: x.label, v: x.kcal, label: fmt(x.kcal, 1) + ' kcal/kWh', note: '₹' + fmt(x.lakh, 2) + ' lakh/day · ' + esc(x.fix), c: '#7c3aed'})))}<div style="margin-top:6px"><button class="chip" data-u8view="perf">All losses ›</button></div></div>` : ''}`);
+  const tile = k => { const q = u8Kpi(k); if (!q) return ''; const t = u8Stat(k), dv = t.ago && q.v !== null ? q.v - t.ago[1] : null, flat = dv === null || Math.abs(dv) < Math.max(Math.abs(q.v) * 0.002, 1e-3);
+    return `<button class="u8t" data-u8kpi="${k}"><div class="l">${esc(q.label)}</div><div class="v">${u8F(q.v, k)} <span class="u">${esc(q.u)}</span></div><span class="d muted">${dv === null ? '' : flat ? '→ steady' : (dv > 0 ? '▲ ' : '▼ ') + u8F(Math.abs(dv), k) + ' in 1 h'}</span>${t.spark}</button>`; };
+  u8Set('u8Groups', U8_GROUPS.map(([t, ks]) => `<div class="u8g">${esc(t)}</div><div class="u8tiles">${ks.map(tile).join('')}</div>`).join(''));
+  const t = u8Stat('load');
+  u8Set('u8Mini', `<div class="card"><h2>Load, last 24 h <span class="more muted" style="font-weight:500;font-size:11.5px">MW</span></h2>${u8Multi(['load'], 24)}${t.n ? `<div class="vals num" style="font-size:12px">Average <b>${fmt(t.avg, 0)}</b> · low <b>${fmt(t.min, 0)}</b> · high <b>${fmt(t.max, 0)}</b> MW · about <b>${fmt(t.avg * 24 / 1000, 2)}</b> MU a day at this average · load factor <b>${fmt(t.avg / 8, 1)}%</b></div>` : ''}</div>`);
+}
+/** Up to three figures on one time axis, each on its own scale; one read-out line instead of a target per point. */
+function u8Multi(keys, hours) {
+  const W = 340, H = 200, L = 8, R = 8, T = 12, B = 22, t1 = Date.now(), t0 = t1 - hours * 3600e3, S = keys.map((k, i) => ({k, c: U8_COL[i], pts: u8Thin(u8Stat(k, hours).pts, 240)})).filter(x => x.pts.length > 1);
+  if (!S.length) return `<div class="empty" style="padding:28px 8px">${U8.trBusy[hours] ? 'Reading the trend…' : 'The trend fills in as the readings are logged (every 5 minutes, kept 32 days).'}</div>`;
+  const x = t => L + (t - t0) / (t1 - t0) * (W - L - R), gap = Math.max(20 * 6e4, hours * 3600e3 / 100);
+  const draw = s => { let lo = Infinity, hi = -Infinity; s.pts.forEach(p => { lo = Math.min(lo, p[1]); hi = Math.max(hi, p[1]); }); const pad = (hi - lo || Math.abs(hi) * .02 || 1) * .1; lo -= pad; hi += pad; s.lo = lo; s.hi = hi; const y = v => T + (hi - v) / (hi - lo) * (H - T - B);
+    return `<path d="${s.pts.map((p, i) => (i && p[0] - s.pts[i - 1][0] <= gap ? 'L' : 'M') + x(p[0]).toFixed(1) + ',' + y(p[1]).toFixed(1)).join('')}" fill="none" stroke="${s.c}" stroke-width="1.8" stroke-linejoin="round"/>`; };
+  const p = S.map(draw).join(''), n = 5, lab = t => (hours <= 24 ? u8Hm(t) : u8Day(t));
+  return `<div class="u8read num" data-hint="Touch the chart to read it">Touch the chart to read it</div><svg class="u8multi" data-h="${hours}" data-k="${keys.join(',')}" viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="Trend of ${esc(keys.join(', '))}">
+    ${[0, 1, 2, 3].map(i => `<line class="grid" x1="${L}" x2="${W - R}" y1="${T + i * (H - T - B) / 3}" y2="${T + i * (H - T - B) / 3}"/>`).join('')}${Array.from({length: n}, (_, i) => { const t = t0 + (t1 - t0) * i / (n - 1); return `<text class="ax" x="${x(t)}" y="${H - 6}" text-anchor="${i ? i === n - 1 ? 'end' : 'middle' : 'start'}">${lab(t)}</text>`; }).join('')}${p}<line class="u8x" x1="0" x2="0" y1="${T}" y2="${H - B}" stroke="var(--muted)" opacity="0"/></svg>
+    <div class="vals" style="font-size:11.5px;display:flex;gap:10px;flex-wrap:wrap">${S.map(s => { const q = u8Kpi(s.k) || {}; return `<span><i style="display:inline-block;width:10px;height:3px;background:${s.c};margin-right:4px;vertical-align:3px"></i>${esc(q.label || s.k)} <b class="num">${u8F(s.lo, s.k)} – ${u8F(s.hi, s.k)}</b> ${esc(q.u || '')}</span>`; }).join('')}</div>`;
+}
+/** Analysis: compare figures, their statistics, how they move together, and how each behaves across the load range. */
+function u8Analysis() {
+  const all = U8.data.kpis.filter(q => q.v !== null && q.v !== undefined), h = U8.hours, sel = U8.cmp = U8.cmp.filter(k => u8Kpi(k)).slice(0, 3), T = k => u8Stat(k, h);
+  u8Set('u8Pick', `<div class="card"><h2>Compare <span class="more muted" style="font-weight:500;font-size:11.5px">up to three</span></h2><div class="u8cats">${U8_RANGES.map(([x, l]) => `<button class="chip ${h === x ? 'on' : ''}" data-u8h="${x}">${l}</button>`).join('')}</div>
+    <div class="u8wrap">${all.map(q => { const i = sel.indexOf(q.k); return `<button class="chip" data-u8cmp="${q.k}" style="${i >= 0 ? `background:${U8_COL[i]};border-color:${U8_COL[i]};color:#fff` : ''}">${esc(q.label)}</button>`; }).join('')}</div></div>`);
+  u8Set('u8Tr', `<div class="card">${u8Multi(sel.length ? sel : ['load'], h)}</div>`);
+  const at = k => { const m = new Map(); T(k).pts.forEach(p => m.set(p[0], p[1])); return m; }, A = sel.map(at);
+  const corr = (a, b) => { const xs = [], ys = []; a.forEach((v, t) => { if (b.has(t)) { xs.push(v); ys.push(b.get(t)); } }); const n = xs.length; if (n < 20) return null; const mx = xs.reduce((s, v) => s + v, 0) / n, my = ys.reduce((s, v) => s + v, 0) / n; let c = 0, p = 0, q = 0; xs.forEach((v, i) => { c += (v - mx) * (ys[i] - my); p += (v - mx) ** 2; q += (ys[i] - my) ** 2; }); return p && q ? c / Math.sqrt(p * q) : null; };
+  const pairs = []; sel.forEach((k, i) => sel.slice(i + 1).forEach((m, j) => { const r = corr(A[i], A[i + 1 + j]); if (r !== null) pairs.push([k, m, r]); }));
+  const load = at('load'), bands = [[0, 320, 'below 320'], [320, 440, '320–440'], [440, 560, '440–560'], [560, 680, '560–680'], [680, 780, '680–780'], [780, 9999, 'above 780']], ys = sel.filter(k => k !== 'load').slice(0, 2).concat(sel.includes('uhr') || !u8Kpi('uhr') ? [] : ['uhr']).slice(0, 2);
+  const tab = bands.map(([a, b, l]) => { const r = ys.map(k => { const v = T(k).pts.filter(p => { const m = load.get(p[0]); return m >= a && m < b && m > 50; }).map(p => p[1]); return v.length > 5 ? [v.reduce((s, x) => s + x, 0) / v.length, v.length] : null; }); return r.some(Boolean) ? `<tr><td>${l} MW</td>${r.map((x, i) => `<td>${x ? u8F(x[0], ys[i]) : '—'}</td>`).join('')}<td class="off">${fmt(Math.max(...r.map(x => (x ? x[1] : 0))) * 5 / 60, 1)} h</td></tr>` : ''; }).join('');
+  u8Set('u8Ana', `<div class="card"><h2>Statistics</h2><div style="overflow-x:auto"><table class="u8m"><tr><th></th><th>Now</th><th>Average</th><th>Low</th><th>High</th><th>Spread ±</th></tr>${sel.map(k => { const q = u8Kpi(k), t = T(k); return `<tr><td>${esc(q.label)} <span class="muted">${esc(q.u)}</span></td><td><b>${u8F(q.v, k)}</b></td><td>${u8F(t.avg, k)}</td><td>${u8F(t.min, k)}</td><td>${u8F(t.max, k)}</td><td>${u8F(t.sd, k)}</td></tr>`; }).join('')}</table></div>
+    ${pairs.map(([a, b, r]) => `<div class="vals" style="font-size:12px;margin-top:6px">${esc(u8Kpi(a).label)} and ${esc(u8Kpi(b).label)}: ${Math.abs(r) > .8 ? 'move closely together' : Math.abs(r) > .5 ? 'move together' : Math.abs(r) > .25 ? 'are weakly related' : 'are not related'}${Math.abs(r) > .25 && r < 0 ? ' (opposite ways)' : ''}, correlation <b>${fmt(r, 2)}</b>.</div>`).join('')}</div>
+    ${tab && ys.length ? `<div class="card"><h2>By load band</h2><div style="overflow-x:auto"><table class="u8m"><tr><th>Load</th>${ys.map(k => `<th>${esc((u8Kpi(k) || {}).label || k)}</th>`).join('')}<th>Time</th></tr>${tab}</table></div><div class="note-src">Average of each figure while the unit ran in that band, over the chosen period.</div></div>` : ''}`);
+}
+{ const mv = e => { const s = e.target.closest && e.target.closest('.u8multi'); if (!s) return; const r = s.getBoundingClientRect(), h = +s.dataset.h, cx = (e.touches ? e.touches[0].clientX : e.clientX) - r.left, X = Math.max(8, Math.min(332, cx / r.width * 340)), t1 = Date.now(), t = t1 - h * 3600e3 + (X - 8) / 324 * h * 3600e3; let tm = null;
+    const txt = s.dataset.k.split(',').map((k, i) => { let b = null; u8Stat(k, h).pts.forEach(p => { if (!b || Math.abs(p[0] - t) < Math.abs(b[0] - t)) b = p; }); if (!b || Math.abs(b[0] - t) > h * 3600e3 / 20) return ''; tm = tm || b[0]; return `<span style="color:${U8_COL[i]}">${esc((u8Kpi(k) || {}).label || k)}</span> <b>${u8F(b[1], k)}</b>`; }).filter(Boolean).join(' · ');
+    const l = s.querySelector('.u8x'); l.setAttribute('x1', X); l.setAttribute('x2', X); l.setAttribute('opacity', '.6'); const o = s.previousElementSibling; if (o) o.innerHTML = txt ? `${u8Day(tm)} ${u8Hm(tm)} · ${txt}` : o.dataset.hint; };
+  ['mousemove', 'touchstart', 'touchmove'].forEach(n => document.addEventListener(n, mv, {passive: true})); }
 
 // ---------------------------------------------------------------- performance & losses
 
@@ -334,10 +386,11 @@ function u8Show() {
 const u8Keep = (k, v) => { try { localStorage.setItem(k, v); } catch (e) { /* not kept */ } };
 
 document.addEventListener('click', e => {
-  const b = e.target.closest && e.target.closest('[data-u8],[data-u8cat],[data-u8kpi],[data-u8h],[data-u8view]'); if (!b || !$('v-u8') || !$('v-u8').contains(b)) return;
-  if (b.dataset.u8view) { U8.view = b.dataset.u8view; u8Keep('u8view', U8.view); if (U8.view === 'perf' && !['uhr', 'beff', 'loss', 'hr', 'eff'].includes(U8.kpi)) U8.kpi = 'uhr'; return u8Render(); }
+  const b = e.target.closest && e.target.closest('[data-u8],[data-u8cat],[data-u8kpi],[data-u8h],[data-u8view],[data-u8cmp]'); if (!b || !$('v-u8') || !$('v-u8').contains(b)) return;
+  if (b.dataset.u8cmp) { const k = b.dataset.u8cmp; U8.cmp = U8.cmp.includes(k) ? U8.cmp.filter(x => x !== k) : U8.cmp.concat(k).slice(-3); u8Keep('u8cmp', JSON.stringify(U8.cmp)); return u8Render(); }
+  if (b.dataset.u8view) { U8.view = b.dataset.u8view; u8Keep('u8view', U8.view); u8Render(); return window.scrollTo({top: 0}); }
   if (b.dataset.u8cat) { U8.cat = b.dataset.u8cat; U8.q = ''; const q = $('u8Q'); if (q) q.value = ''; document.querySelectorAll('#u8Cats .chip').forEach(c => c.classList.toggle('on', c.dataset.u8cat === U8.cat)); return u8List(); }
-  if (b.dataset.u8kpi) { U8.kpi = b.dataset.u8kpi; u8Keep('u8kpi', U8.kpi); u8Render(); const c = $('u8TrendCard'); if (c) c.scrollIntoView({behavior: 'smooth', block: 'start'}); return; }
+  if (b.dataset.u8kpi) { const k = b.dataset.u8kpi; U8.cmp = k === 'load' ? ['load'] : [k, 'load']; u8Keep('u8cmp', JSON.stringify(U8.cmp)); U8.view = 'trend'; u8Keep('u8view', 'trend'); u8Render(); return window.scrollTo({top: 0}); }
   if (b.dataset.u8h) { U8.hours = +b.dataset.u8h; u8Keep('u8hours', U8.hours); u8Render(); return u8Trend(U8.hours); }
   const a = b.dataset.u8;
   if (a === 'back') return show('connect');

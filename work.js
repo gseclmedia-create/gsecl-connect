@@ -285,7 +285,7 @@ async function wAdminLoad() {
     const d = {...r.data, rows: keep || []};
     delete d.unchanged;
     W.data.admin = wAdminExpand(d); (W.stamp = W.stamp || {}).admin = Date.now();
-    Connect.cacheSet('w_admin2', JSON.stringify(d));
+    { const {locked, can_unlock, ...keep} = d; Connect.cacheSet('w_admin2', JSON.stringify(keep)); }   // locks are live only, never shown from the saved copy
   } else if (!W.data.admin) W.error = r.error;
   conRender();
 }
@@ -293,14 +293,27 @@ async function wAdminLoad() {
 function wAdmin() {
   const d = W.data.admin;
   if (!d) return W.busy ? conSpin() : wMsg();
+  const lk = Object.fromEntries((d.locked || []).map(x => [x.emp_no, x]));
   const q = (W.sel.aq || '').toLowerCase(), nBlocked = d.employees.filter(e => !e.active).length;
   const list = d.employees.filter(e => (!W.sel.ablk || !e.active) && (!q || `${e.emp_no} ${e.full_name} ${e.station} ${e.designation}`.toLowerCase().includes(q)));
   return `<div class="note-src" style="text-align:center;margin:0 0 8px">${W.busy ? 'Checking the Google Sheet for changes…' : W.stamp && W.stamp.admin ? 'Up to date with the Google Sheet ' + wAgo(W.stamp.admin) : ''} · <a data-wact="admreload" style="color:var(--accent)">Refresh</a></div>
     <input class="search" id="wAdminQ" type="search" placeholder="Search employee number or name…" value="${esc(W.sel.aq || '')}" autocomplete="off">
-    <div style="margin-bottom:10px">${wBtn('Add an employee', 'editemp', '', true)} ${nBlocked ? wBtn(W.sel.ablk ? 'Show all' : `Blocked only (${nBlocked})`, 'ablk') : ''}</div>${wMsg()}
+    <div style="margin-bottom:10px">${wBtn('Add an employee', 'editemp', '', true)} ${nBlocked ? wBtn(W.sel.ablk ? 'Show all' : `Blocked only (${nBlocked})`, 'ablk') : ''}</div>${wMsg()}${wLocked(d)}
     <div class="card" id="wAdminList"><h2>${fmt(list.length)} employees ${list.length > 60 ? conMore('showing first 60') : ''}</h2>${list.slice(0, 60).map(e => `<div class="srow" data-wact="editemp" data-warg="${esc(e.emp_no)}">
-      <div class="top"><span class="nm">${esc(conName(e.full_name || ''))}</span><span class="vals">${e.active ? '' : '<span class="badge b-Forced">Blocked</span> '}${wRoleBadge(e.role)}</span></div>
+      <div class="top"><span class="nm">${esc(conName(e.full_name || ''))}</span><span class="vals">${e.active ? '' : '<span class="badge b-Forced">Blocked</span> '}${lk[e.emp_no] ? '<span class="badge b-Planned">🔒 Locked</span> ' : ''}${wRoleBadge(e.role)}</span></div>
       <div class="vals">${esc([e.emp_no, e.designation, e.station].filter(Boolean).join(' · '))}${e.last_login ? ' · last sign-in ' + conDate(e.last_login) : ''}${e.phones ? ' · 📱 ' + e.phones : ''}</div></div>`).join('') || conEmpty('No employee matches.')}</div>`;
+}
+
+/** Accounts locked now (5 wrong passwords, or attack detected), with Unlock for a super administrator. */
+function wLocked(d) {
+  const l = d.locked || [];
+  if (!('can_unlock' in d)) return '';   // the saved copy before the first answer (or an old script: nothing to show)
+  if (!l.length) return `<div class="card"><h2>🔒 Locked accounts</h2><div class="note-src" style="margin:0">No account is locked now. An account that gets 5 wrong passwords (or is stopped by the attack guard) shows here${d.can_unlock ? ' with an Unlock button' : ''}.</div></div>`;
+  return `<div class="card" style="border:1.5px solid var(--neg)"><h2>🔒 Locked accounts (${l.length})</h2>
+    <div class="note-src" style="margin:0 0 6px">${d.can_unlock ? 'Unlock opens the account at once; the employee is told in the app and by e-mail.' : 'Only a super administrator can unlock; otherwise the lock ends by itself.'}</div>
+    ${l.map(x => `<div class="nrow" style="cursor:default;align-items:center"><span class="sd" style="background:var(--neg)"></span><div class="nb"><b>${esc(conName(x.name) || x.emp_no)}</b>
+      <div class="nt">${esc([x.emp_no, x.station, x.why, 'locked ' + conDate(x.at, true), 'opens by itself in ' + x.mins + ' min'].filter(Boolean).join(' · '))}</div></div>
+      ${d.can_unlock ? wBtn('Unlock', 'unlockacc', x.emp_no, true) : ''}</div>`).join('')}</div>`;
 }
 
 // ---------------------------------------------------------------- phone approvals (super administrator)
@@ -471,7 +484,8 @@ function wStartForm(kind, arg = '') {
     const b = e.blocked, blockLine = !arg || !sup || String(arg) === String(wMe().emp_no) ? '' : e.active
       ? `<div style="margin:12px 0 0">${wBtn('Block access', 'blockemp', arg)} <span class="muted" style="font-size:12px">signs them out on every phone; they cannot sign in until unblocked</span></div>`
       : `<div class="alert err" style="margin:10px 0"><span>⛔</span><span><b>Access blocked</b>${b ? ` on ${esc(conDate(b.at))} by ${esc(b.by_name || b.by)}${b.reason ? ': ' + esc(b.reason) : ''}` : ''}.</span></div>${wBtn('Unblock', 'unblockemp', arg, true)}`;
-    f = {kind, title: arg ? `Employee ${arg}` : 'Add an employee', ctx: {emp_no: arg, isNew: !arg}, fields, extra: arg ? phone + wBtn('Reset password', 'resetpw', arg) + (phones.length ? ' ' + wBtn('Release phone', 'reldev', arg) : '') + blockLine : ''};
+    const lk = e.locked, lockLine = !arg || !lk ? '' : `<div class="alert err" style="margin:0 0 10px"><span>🔒</span><span><b>Account locked</b>: ${esc(lk.why)} · opens by itself in ${lk.mins} min.</span></div>${sup ? wBtn('Unlock now', 'unlockacc', arg, true) + ' ' : ''}`;
+    f = {kind, title: arg ? `Employee ${arg}` : 'Add an employee', ctx: {emp_no: arg, isNew: !arg}, fields, extra: arg ? lockLine + phone + wBtn('Reset password', 'resetpw', arg) + (phones.length ? ' ' + wBtn('Release phone', 'reldev', arg) : '') + blockLine : ''};
   }
   W.form = f; W.error = ''; W.note = '';
   conRender(); window.scrollTo({top: 0});
@@ -585,6 +599,12 @@ document.addEventListener('click', async e => {
       const r = await conCall('unblock_device', {id: arg});
       if (!r.ok) return alert(r.error);
       alert(r.data.message); return wOpen('activity', true);
+    }
+    case 'unlockacc': {
+      if (!confirm(`Unlock employee ${arg}? They can sign in again at once.`)) return;
+      const r = await conCall('unlock_account', {emp_no: arg});
+      if (!r.ok) return alert(/unknown action/i.test(r.error) ? 'Update the GSECL Connect script (paste the new Code.gs and deploy a new version) to unlock accounts.' : r.error);
+      alert(r.data.message); W.form = null; return wOpen('admin', true);
     }
     case 'reldev': {
       if (!confirm(`Release the registered phone of employee ${arg}? They are signed out there and can sign in on a new phone.`)) return;

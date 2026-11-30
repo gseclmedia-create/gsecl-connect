@@ -9,6 +9,8 @@
 (() => {
   'use strict';
   const CFG = window.GSECL_WEB || {};
+  // The same bridge serves GSECL Connect (web) and GSECL Logbook (web): each keeps its own sign-in and saved copies.
+  const LOGBOOK = CFG.app === 'logbook', KIND = LOGBOOK ? 'logbook-web' : 'web', PFX = LOGBOOK ? 'gl:' : 'gc:';
   const enc = new TextEncoder(), dec = new TextDecoder();
   const b64 = buf => { const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
   const unb64 = s => { const r = atob(s), b = new Uint8Array(r.length); for (let i = 0; i < r.length; i++) b[i] = r.charCodeAt(i); return b; };
@@ -18,7 +20,7 @@
   // ---------------------------------------------------------------- IndexedDB (keys that never leave the browser)
   const idb = (() => {
     let dbp = null;
-    const db = () => dbp || (dbp = new Promise((ok, no) => { const r = indexedDB.open('gsecl-connect', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }));
+    const db = () => dbp || (dbp = new Promise((ok, no) => { const r = indexedDB.open(LOGBOOK ? 'gsecl-logbook' : 'gsecl-connect', 1); r.onupgradeneeded = () => r.result.createObjectStore('k'); r.onsuccess = () => ok(r.result); r.onerror = () => no(r.error); }));
     const tx = (mode, fn) => db().then(d => new Promise((ok, no) => { const t = d.transaction('k', mode), s = t.objectStore('k'), q = fn(s); t.oncomplete = () => ok(q && q.result); t.onerror = () => no(t.error); }));
     // Some browsers (private modes, locked-down profiles) never answer: give up after 3 s.
     const limit = p => Promise.race([p, new Promise((_, no) => setTimeout(() => no(new Error('IndexedDB not answering')), 3000))]);
@@ -36,7 +38,7 @@
         // No lasting key store: this visit only (nothing is written, saved copies of an earlier visit are left alone).
         this.key = null; this.temporary = true; return;
       }
-      const keys = []; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith('gc:')) keys.push(k); } } catch (e) { /* private mode */ }
+      const keys = []; try { for (let i = 0; i < localStorage.length; i++) { const k = localStorage.key(i); if (k && k.startsWith(PFX)) keys.push(k); } } catch (e) { /* private mode */ }
       for (const k of keys) {
         try { const all = unb64(LS.get(k)); this.mem[k.slice(3)] = dec.decode(await crypto.subtle.decrypt({ name: 'AES-GCM', iv: all.slice(0, 12) }, this.key, all.slice(12))); }
         catch (e) { LS.del(k); }                // made with a key this browser no longer has
@@ -48,9 +50,9 @@
       this.mem[k] = String(v);
       if (!this.key) return;
       const iv = crypto.getRandomValues(new Uint8Array(12));
-      crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.key, enc.encode(String(v))).then(c => { if (this.mem[k] === String(v)) LS.set('gc:' + k, b64(cat(iv, new Uint8Array(c)))); }).catch(() => {});
+      crypto.subtle.encrypt({ name: 'AES-GCM', iv }, this.key, enc.encode(String(v))).then(c => { if (this.mem[k] === String(v)) LS.set(PFX + k, b64(cat(iv, new Uint8Array(c)))); }).catch(() => {});
     },
-    del(k) { delete this.mem[k]; LS.del('gc:' + k); },
+    del(k) { delete this.mem[k]; LS.del(PFX + k); },
     clear(prefix) { Object.keys(this.mem).filter(k => k.startsWith(prefix)).forEach(k => this.del(k)); },
   };
 
@@ -99,8 +101,8 @@
   async function freshCopy() {
     if (Date.now() - (Number(LS.get('gsecl_fresh_at')) || 0) < 60000) return;
     LS.set('gsecl_fresh_at', String(Date.now()));
-    try { const regs = await navigator.serviceWorker?.getRegistrations?.(); await Promise.all((regs || []).map(r => r.unregister())); } catch (e) { /* none */ }
-    try { const keys = await caches.keys(); await Promise.all(keys.map(k => caches.delete(k))); } catch (e) { /* none */ }
+    try { const regs = await navigator.serviceWorker?.getRegistrations?.(); await Promise.all((regs || []).filter(r => location.href.startsWith(r.scope)).map(r => r.unregister())); } catch (e) { /* none */ }
+    try { const keys = await caches.keys(); await Promise.all(keys.filter(k => LOGBOOK ? k.startsWith('logbook:') : (k.startsWith('connect:') || k.indexOf(':') < 0)).map(k => caches.delete(k))); } catch (e) { /* none */ }
     location.reload();
   }
   async function api(action, params) {
@@ -109,7 +111,7 @@
     const body = Object.assign({}, params || {}, { action });
     if (Session.token) body.token = Session.token;
     body.device_id = deviceId; body.device_name = deviceName;
-    body.app_kind = 'web'; body.app_ver = CFG.version || '';
+    body.app_kind = KIND; body.app_ver = CFG.version || '';
     body.fg = document.visibilityState === 'visible' ? 1 : 0;   // only a page on screen counts as "live"    // the service can refuse an out-of-date copy and lists the versions in use
     let j;
     try {
@@ -177,6 +179,15 @@
     markRead(idsJson) { let a = []; try { a = JSON.parse(this.readIds()).concat(JSON.parse(idsJson)); } catch (e) { a = []; } LS.set('gsecl_read', JSON.stringify([...new Set(a.map(Number))].sort((x, y) => y - x).slice(0, 300))); },
     image(id, fileId) { serviceFile(fileId).then(f => done('__connectDone', id, true, 'data:' + (f.mime || 'image/jpeg') + ';base64,' + b64(f.bytes))).catch(e => done('__connectDone', id, false, '', e.message)); },
     openFile(id, fileId) { serviceFile(fileId).then(f => { offer(f.name, new Blob([f.bytes], { type: f.mime })); done('__connectDone', id, true, ''); }).catch(e => done('__connectDone', id, false, '', e.message)); },
+    /** A report made by the service as a PDF (the Logbook's shift / day log sheet, the management report). */
+    openPdf(id, action, paramsJson) {
+      if (!['lb_report', 'mgmt_report'].includes(action)) return done('__connectDone', id, false, '', 'Not available here');
+      let p = {}; try { p = JSON.parse(paramsJson || '{}'); } catch (e) { p = {}; }
+      api(action, p).then(r => {
+        if (!r.ok) return done('__connectDone', id, false, '', r.error || 'Could not make the report');
+        offer(r.data.name || 'report.pdf', new Blob([unb64(r.data.data)], { type: 'application/pdf' })); done('__connectDone', id, true, '');
+      });
+    },
     openReport(id, day) {
       api('mgmt_report', { day }).then(r => {
         if (!r.ok) return done('__connectDone', id, false, '', r.error || 'Could not make the report');
@@ -257,7 +268,7 @@
       // the service is told first, so this browser's sign-in stops working there too (a copied token included)
       try {
         if (Session.token && CFG.scriptUrl) navigator.sendBeacon(CFG.scriptUrl, new Blob([JSON.stringify({ action: 'logout', token: Session.token, device_id: deviceId,
-          device_name: deviceName, app_kind: 'web', app_ver: CFG.version || '' })], { type: 'text/plain;charset=utf-8' }));
+          device_name: deviceName, app_kind: KIND, app_ver: CFG.version || '' })], { type: 'text/plain;charset=utf-8' }));
       } catch (e) { /* signed out here all the same */ }
       Session.signOut(true); location.reload();
     },

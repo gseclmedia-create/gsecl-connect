@@ -3,7 +3,7 @@
 // generation-weighted cost, cheapest and costliest running), Hydro (dam storage gauges) and Solar (CUF per site).
 // Uses S, FUEL_COLOR, TYPE_COLOR, RUN_MW, unitState, dateKey (app-main-2.js), HS (hysol.js), viz.js, $, esc, fmt.
 
-const GP_TYPE_HEX = {Forced: '#be123c', Planned: '#d97706', RSD: '#4f46e5', Outage: '#475569', Running: '#15803d', Awaited: '#94a3b8', Standby: '#64748b', Off: '#cbd5e1'};
+const GP_TYPE_HEX = {Forced: '#dc2626', Planned: '#d97706', RSD: '#c084fc', Outage: '#475569', Running: '#4ade80', Awaited: '#94a3b8', Standby: '#64748b', Off: '#cbd5e1'};
 const gpNowKey = () => { const d = new Date(); return Date.UTC(d.getFullYear(), d.getMonth(), d.getDate(), d.getHours(), d.getMinutes()); };
 const gpSet = (id, h) => { const b = $(id); if (b) b.innerHTML = h; };
 

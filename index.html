@@ -569,6 +569,7 @@
   .gload { display: inline-block; width: 34px; height: 5px; border-radius: 3px; background: var(--soft); vertical-align: middle; margin-left: 5px; overflow: hidden; } .gload i { display: block; height: 100%; }
   .gub { margin-bottom: 9px; } .gub .h { font-size: 12px; font-weight: 700; margin-bottom: 4px; display: flex; justify-content: space-between; } .gub .h span { color: var(--muted); font-weight: 600; }
   .gtiles { display: flex; flex-wrap: wrap; gap: 5px; }
+  .gtile2.lt { color: #14281b !important; } .gtile2.lt b { color: inherit !important; }
   .gtile2 { min-width: 54px; flex: 1 0 54px; max-width: 86px; border-radius: 9px; padding: 5px 6px; color: #fff; font-size: 10.5px; line-height: 1.25; background: var(--c); }
   .gtile2 b { display: block; font-size: 13px; } .gtile2.off { background: var(--soft); color: var(--muted); border: 1px dashed var(--cardline); }
   /* header: one profile button with a menu */
@@ -806,6 +807,12 @@
   .pj-mode { display: grid; grid-template-columns: 1fr 1fr; gap: 6px; padding: 5px; margin-bottom: 10px; border-radius: 15px; background: var(--card); border: 1px solid var(--cardline); box-shadow: var(--shadow); }
   .pj-mode button { display: flex; align-items: center; justify-content: center; gap: 9px; border: 0; background: none; border-radius: 11px; padding: 9px 6px; font: inherit; color: var(--muted); text-align: left; transition: background-color .2s ease, color .2s ease; }
   .pj-mode button svg { width: 20px; height: 20px; flex: none; } .pj-mode button span { font-weight: 750; font-size: 13.5px; line-height: 1.1; } .pj-mode button small { display: block; font-size: 10.5px; font-weight: 600; opacity: .75; }
+  .pj-mode.three { grid-template-columns: repeat(3, 1fr); gap: 4px; } .pj-mode.three button { gap: 6px; padding: 9px 4px; } .pj-mode.three button span { font-size: 12.8px; }
+  @media (max-width: 400px) { .pj-mode.three button svg { display: none; } }
+  .pj-rag { display: inline-block; vertical-align: 1px; margin-left: 4px; font-size: 10px; font-weight: 800; letter-spacing: .03em; text-transform: uppercase; color: var(--c); border: 1px solid var(--c); border-radius: 6px; padding: 0 5px; }
+  .pj-fc { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; } .pj-fc div { background: var(--soft); border-radius: 11px; padding: 8px 9px; min-width: 0; }
+  .pj-fc span { display: block; font-size: 10.5px; color: var(--muted); line-height: 1.2; } .pj-fc b { display: block; font-size: 13.5px; margin-top: 3px; } .pj-fc small { font-size: 10.5px; color: #be123c; font-weight: 700; }
+  .pj-fc div.bad { background: color-mix(in srgb, #be123c 9%, var(--card)); }
   .pj-mode button.on { background: linear-gradient(120deg, var(--navy), var(--navy2)); color: #fff; box-shadow: 0 6px 16px rgba(11, 31, 58, .25); }
   .pj-exec { position: relative; overflow: hidden; color: #fff; border-radius: var(--radius); padding: 15px 15px 13px; margin-bottom: 12px; box-shadow: var(--shadow);
     background: linear-gradient(125deg, #0b1f3a 0%, #13315c 55%, #1e3a8a 100%); animation: rise2 .4s var(--ease) both; }
@@ -840,6 +847,21 @@
   .pj-ph.in { animation: rise2 .35s var(--ease) both; }
   .pj-ph span { position: absolute; left: 0; right: 0; bottom: 0; padding: 14px 7px 5px; font-size: 10.5px; font-weight: 700; color: #fff; text-align: left; background: linear-gradient(transparent, rgba(0, 0, 0, .7)); line-height: 1.2;
     display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+  .en-s { border-top: 1px solid var(--line); padding: 8px 0; } .en-s summary { display: grid; grid-template-columns: 1fr auto; gap: 1px 8px; cursor: pointer; list-style: none; font-size: 13.5px; } .en-s summary small { grid-column: 1 / 3; color: var(--muted); font-size: 11.5px; }
+  .pj-plain { color: var(--muted); font-size: 10.5px; font-weight: 500; white-space: nowrap; } .pj-exec .pj-plain { color: inherit; opacity: .7; }
+  .pj-expect { margin-top: 12px; padding: 10px 12px; border-radius: 12px; background: rgba(255,255,255,.1); display: grid; gap: 1px; } .pj-expect span { font-size: 11px; opacity: .8; } .pj-expect em { font-style: normal; opacity: .8; border: 1px solid currentColor; border-radius: 6px; padding: 0 5px; font-size: 9.5px; margin-left: 4px; } .pj-expect b { font-size: 19px; } .pj-expect small { font-size: 11px; opacity: .85; }
+  .pj-fc small { color: var(--muted) !important; font-weight: 500 !important; }
+  .pj-ason { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--muted); margin: 8px 2px; } .pj-ason b { color: var(--ink); font-weight: 600; }
+  .pj-3dbtn { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; padding: 12px 14px; margin: 0 0 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; } .pj-3dbtn svg { width: 26px; height: 26px; color: var(--accent); flex: none; } .pj-3dbtn b, .pj-3dbtn small { display: block; } .pj-3dbtn small { color: var(--muted); font-size: 11.5px; }
+  .p3 { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; background: #0b1220; color: #e8edf6; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  .p3 button { font: inherit; color: inherit; cursor: pointer; } .p3-top { display: flex; gap: 10px; align-items: center; padding: 8px 10px; } .p3-top div { flex: 1; min-width: 0; } .p3-top b, .p3-top small { display: block; } .p3-top small { font-size: 11.5px; opacity: .8; } .p3-x { width: 40px; height: 40px; border: 0; border-radius: 12px; background: #1b2638; }
+  .p3-view { flex: 1; min-height: 0; position: relative; touch-action: none; overflow: hidden; } .p3-view canvas { display: block; } .p3-wait { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; opacity: .85; }
+  .p3-side { position: absolute; right: 10px; top: 84px; display: grid; gap: 8px; } .p3-side button { width: 42px; height: 42px; border: 0; border-radius: 12px; background: rgba(27,38,56,.86); font-size: 20px; }
+  .p3-bar { padding: 8px 10px 10px; display: grid; gap: 8px; background: #101a2b; } .p3-seg { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; background: #1b2638; padding: 4px; border-radius: 12px; } .p3-seg button { border: 0; background: none; padding: 8px 2px; border-radius: 9px; font-size: 13px; } .p3-seg .on { background: #2563eb; font-weight: 700; }
+  .p3-date { display: flex; gap: 8px; align-items: center; } .p3-date[hidden], .p3-sheet[hidden] { display: none; } .p3-date input { flex: 1; min-width: 0; } .p3-date button { border: 0; background: #1b2638; width: 38px; height: 34px; border-radius: 10px; } .p3-date span { font-size: 12px; min-width: 82px; text-align: right; } .p3-tog { display: flex; gap: 14px; font-size: 12px; flex-wrap: wrap; } .p3-tog label { display: flex; gap: 5px; align-items: center; }
+  .p3-sheet { position: absolute; left: 10px; right: 62px; bottom: 138px; max-width: 420px; max-height: 46vh; overflow: auto; background: rgba(16,26,43,.95); border: 1px solid #2b3a52; border-radius: 14px; padding: 10px 12px; font-size: 13px; } .p3-sheet small { display: block; font-size: 11px; opacity: .78; margin-top: 4px; } .p3-sheet p { margin: 4px 0; } .p3-sh { display: flex; justify-content: space-between; gap: 8px; } .p3-sh button { border: 0; background: none; padding: 2px 8px; }
+  .p3-m { display: grid; grid-template-columns: 62px 1fr 44px; gap: 2px 8px; align-items: center; margin-top: 6px; font-size: 12px; } .p3-m i { height: 9px; border-radius: 5px; background: #26324a; position: relative; } .p3-m u { position: absolute; inset: 0 auto 0 0; border-radius: 5px; background: #3b82f6; } .p3-m em { position: absolute; top: -3px; bottom: -3px; width: 2px; background: #fbbf24; } .p3-m b { text-align: right; } .p3-m small { grid-column: 2 / 4; margin: 0; }
+  .p3-l > * { width: 100%; display: flex; gap: 8px; align-items: center; border: 0; border-top: 1px solid #22304a; background: none; padding: 7px 0; font-size: 12.5px; text-align: left; } .p3-l i { width: 10px; height: 10px; border-radius: 3px; flex: none; } .p3-l span { flex: 1; } .p3-l b { min-width: 42px; text-align: right; font-weight: 600; }
   .pj-light { position: fixed; inset: 0; z-index: 60; background: rgba(5, 12, 24, .88); display: grid; place-items: center; padding: 16px; animation: fade .2s ease; }
   .pj-light div { max-width: 640px; width: 100%; color: #fff; text-align: center; } .pj-light img { width: 100%; border-radius: 12px; box-shadow: 0 10px 40px rgba(0, 0, 0, .5); }
   .pj-light b { display: block; margin-top: 10px; font-size: 14px; } .pj-light span { font-size: 12px; opacity: .75; }
@@ -1056,6 +1078,7 @@
   <!-- ================= Stations ================= -->
   <section class="view" id="v-stations">
     <div id="stOverview"></div>
+    <div id="umuBox"></div>
     <div class="card">
       <h2>Fuel mix <span class="more"><span class="seg two" id="mixBasis"><button data-basis="gen" class="on">Generation</button><button data-basis="dc">DC</button></span></span></h2>
       <div class="mix"><div class="donut" id="donut"></div><div class="mixlist" id="mixList"></div></div>
@@ -1328,6 +1351,7 @@
 <script type="text/x-app" data-src="admin3.js"></script>
 <script type="text/x-app" data-src="stage3.js"></script>
 <script type="text/x-app" data-src="genpages.js"></script>
+<script type="text/x-app" data-src="energy.js"></script>
 <script type="text/x-app" data-src="topbar.js"></script>
 <script src="config.js"></script>
 <script src="web-bridge.js"></script>

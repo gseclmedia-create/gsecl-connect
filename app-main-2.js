@@ -5,7 +5,7 @@ const TYPE_COLOR = {Forced: 'var(--forced)', Planned: 'var(--planned)', RSD: 'va
 // Not generating and not on SLDC's outage list: a coal / lignite unit's reason is awaited; gas units are run on demand
 // (standby); Ukai and Kadana hydro start and stop with the water the irrigation department releases, never listed as
 // outages, so they are simply off.
-const IDLE_STATE = {Coal: 'Awaited', Lignite: 'Awaited', Gas: 'Standby', Hydro: 'Off'};
+const IDLE_STATE = {Coal: 'RSD', Lignite: 'RSD', Gas: 'RSD', Hydro: 'RSD'};   // off and in no outage list: reserve shutdown
 const STATE_HINT = {Awaited: 'Not generating; outage information awaited from SLDC', Standby: 'Not generating; not on the SLDC outage list (run on demand)',
   Off: 'Not generating (runs with the water released for irrigation)'};
 
@@ -55,7 +55,7 @@ function unitState(u) {
   if (u.mw !== null && mw > RUN_MW) return {type: 'Running', color: 'var(--run)', outs: o};
   if (o.length) return {type: o[0].type, color: TYPE_COLOR[o[0].type], outs: o};
   if (u.mw === null) return {type: null, color: 'var(--line)', outs: []};
-  const idle = IDLE_STATE[u.fuel] || 'Awaited';
+  const idle = IDLE_STATE[u.fuel] || 'RSD';
   return {type: idle, color: TYPE_COLOR[idle], outs: []};
 }
 const outDetail = o => esc([o.since && `Since ${o.since}`, o.revised && `Expected ${o.revised}`, o.reason].filter(Boolean).join(' · '));
@@ -113,7 +113,7 @@ function genPush() {
     rt1: h?.ok && Array.isArray(h.raw1) ? h.raw1 : null,     // DISCOM / Gujarat-at-periphery drawal against schedule
     units: g?.ok ? (() => { const u = {}; for (const s of g.stations) for (const b of s.blocks) for (const x of b.units) if (x.mw !== null) u[x.key] = x.mw; return u; })() : null,   // unit trends of other phones
     iex: S.iex?.ok ? {date: isoDay(Date.now()), rtm: S.iex.rtm || [], dam: S.iex.dam || []} : null,     // block prices for the DSM estimate
-    outages: o?.ok ? (o.rows || o.allRows).map(r => ({unit: r.unit, type: r.type, cap: r.cap || '', since: r.since || '', back: r.revised || r.schedule || '', reason: r.reason || ''})) : null,
+    outages: o?.ok ? (o.rows || o.allRows).flatMap(r => r.parts || [r]).map(r => ({unit: r.unit, type: r.type, cap: r.cap || '', since: r.since || '', back: r.revised || r.schedule || '', reason: r.reason || ''})) : null,
   }).catch(() => {});
 }
 
@@ -437,6 +437,8 @@ function gdTableHtml(g) {
       rows.map(r => [r.s.station, r.s.fuel, r.cap || null, r.dc, r.sg, r.gen, r.dev, r.cap ? +(r.gen / r.cap * 100).toFixed(1) : null]))}`;
 }
 
+// the unit status board: running light green, forced (FSD) red, reserve shutdown light purple (off and unlisted counts as RSD)
+const BOARD_COLOR = {Running: '#86efac', Forced: '#dc2626', RSD: '#d8b4fe', Planned: '#fbbf24', Outage: '#64748b'}, BOARD_LIGHT = ['Running', 'RSD', 'Planned'];
 function gdUnitsHtml(g) {
   let on = 0, all = 0;
   const h = g.stations.map(s => {
@@ -444,13 +446,13 @@ function gdUnitsHtml(g) {
     const run = units.filter(u => (u.mw ?? 0) > RUN_MW).length; on += run; all += units.length;
     return `<div class="gub"><div class="h">${esc(s.station)}<span>${run}/${units.length} on bar · ${fmt(s.totals.gen)} MW</span></div><div class="gtiles">${units.map(u => {
       const st = unitState(u), running = (u.mw ?? 0) > RUN_MW, idle = st.type === 'Awaited' || st.type === 'Standby' || st.type === 'Off';
-      const colour = st.type === 'Running' ? FUEL_COLOR[s.fuel] : st.type && !idle ? TYPE_COLOR[st.type] : null;
+      const colour = st.type && !idle ? BOARD_COLOR[st.type] || TYPE_COLOR[st.type] : null;
       const tip = u.label + (st.type ? ' · ' + (STATE_HINT[st.type] || st.type) : '') + (st.outs[0] ? ' · ' + [st.outs[0].since && 'since ' + st.outs[0].since, st.outs[0].revised && 'expected ' + st.outs[0].revised].filter(Boolean).join(', ') : '');
-      return `<div class="gtile2 ${colour ? '' : 'off'}" style="${colour ? '--c:' + colour : ''}" title="${esc(tip)}" aria-label="${esc(tip)}"><b class="num">${running ? fmt(u.mw) : st.type ? esc(st.type) : '—'}</b>${esc(u.label.replace(/^Unit /, 'U-'))}</div>`;
+      return `<div class="gtile2 ${colour ? (BOARD_LIGHT.includes(st.type) ? 'lt' : '') : 'off'}" style="${colour ? '--c:' + colour : ''}" title="${esc(tip)}" aria-label="${esc(tip)}"><b class="num">${running ? fmt(u.mw) : st.type ? esc(st.type) : '—'}</b>${esc(u.label.replace(/^Unit /, 'U-'))}</div>`;
     }).join('')}</div></div>`;
   }).join('');
   $('gdUnitsNote').textContent = `${on} of ${all} units on bar`;
-  return h + `<div class="keyline"><span><i style="width:12px;height:10px;border-radius:3px;background:var(--coal)"></i>Running (fuel colour, MW)</span><span><i style="width:12px;height:10px;border-radius:3px;background:var(--forced)"></i>Forced</span><span><i style="width:12px;height:10px;border-radius:3px;background:var(--planned)"></i>Planned</span><span><i style="width:12px;height:10px;border-radius:3px;background:var(--rsd)"></i>RSD</span><span><i style="width:12px;height:10px;border-radius:3px;border:1px dashed var(--muted)"></i>Awaited (coal / lignite: outage information awaited) · Standby (gas) · Off (hydro)</span></div>`;
+  return h + `<div class="keyline">${[['Running', 'Running (MW)'], ['Forced', 'FSD (forced)'], ['RSD', 'RSD / off'], ['Planned', 'Planned']].map(([k, l]) => `<span><i style="width:12px;height:10px;border-radius:3px;background:${BOARD_COLOR[k]}"></i>${l}</span>`).join('')}</div>`;
 }
 
 function gdGridHtml(g) {
@@ -651,7 +653,7 @@ function renderOutages() {
   for (const [k, ix] of Object.entries(o.match.units)) for (const i of ix) unitFor[i] = k;
 
   const notes = [];
-  if (o.synced?.length) notes.push(`Not shown, synchronised (above ${SYNC_MW} MW for ${SYNC_MIN} minutes): ${o.synced.map(r => `<b>${esc(r.unit)}</b> ${fmt(r.mw)} MW`).join(', ')} (SLDC still lists ${o.synced.length === 1 ? 'it' : 'them'}).`);
+  if (o.synced?.length) notes.push(`Not shown, generating (steady above ${SYNC_MW} MW for ${SYNC_MIN} minutes): ${o.synced.map(r => `<b>${esc(r.unit)}</b> ${fmt(r.mw)} MW${r.sync && r.sync.at ? ', synchronised ' + syncWhen(r.sync) : ''}`).join(', ')} (SLDC still lists ${o.synced.length === 1 ? 'it' : 'them'}).`);
   if (o.duplicates) notes.push(`SLDC lists ${o.duplicates} older row${o.duplicates === 1 ? '' : 's'} for units listed again; only each unit's latest outage is shown.`);
   $('outList').innerHTML = (notes.length ? `<div class="note-src" style="margin:0 4px 10px">${notes.join(' ')}</div>` : '') + (rows.length ? rows.map(r => `<div class="oq" style="--oc:${TYPE_COLOR[r.type]}">
       <div class="oq-h"><span class="nm">${esc(r.unit)}</span>${badge(r.type)}<span class="cap num">${esc(r.cap || '—')}<small> MW</small></span></div>
@@ -1728,6 +1730,28 @@ $('accPass').addEventListener('click', () => { if (hasNative('changePassword')) 
 
 /** What's new in each version (Profile › About): interface and feature changes users notice, the newest first. */
 const RELEASE_NOTES = [
+  ['3.30.1', '30 Nov 2026', [
+    'Schedule (SG) of a stopped block no longer jumps to the old value of the SLDC real-time page when the GSECL file gives SG 0 and DC 0 (WTPS Unit 8)',
+  ]],
+  ['3.30.0', '30 Nov 2026', [
+    'Projects: 3D model of the plant with the real position today, the plan on any date and the completed plant; expected completion (calculated) and days counted on the phone; “GSECL / Consultant”',
+    'Generation › Stations: energy (MU) of every unit and station with PLF on actual generation, run hours and starts',
+    'PAF and PLF are worked out again when plant or SLDC data comes late; the corrections are listed',
+    'Unit synchronised: a telemetry break is no longer taken for a start, and the time is when the load left zero',
+    'Unit status board: running light green, FSD red, RSD light purple; Dhuvaran GT3 + STG3 shown as one unit',
+    'WTPS Unit 8: new page (Overview, Analysis, Systems, Losses), faster',
+  ]],
+  ['3.29.2', '26 Nov 2026', [
+    'Employees: the Locked accounts section is always shown (also when nobody is locked) and lists every account locked now, including locks from before the update',
+  ]],
+  ['3.29.1', '26 Nov 2026', [
+    'Employees (super administrator): accounts locked after 5 wrong passwords (or by the attack guard) are listed at the top with an Unlock button that opens the account at once; the employee is told',
+  ]],
+  ['3.29.0', '23 Nov 2026', [
+    'Projects: MDCC (material despatch clearance) now has its own page next to Management and Engineering',
+    'Projects: new Engineering tabs from the revised portal: Progress (weightage, completion forecast, S-curve with forecast), Site model (foundations, pedestals and columns by area, whole plant, drawings), Orders (sub-vendor tracker) and Safety',
+    'Projects: Management overview adds weighted progress, the forecast completion date, civil progress by area and sub-vendor ordering; Finance adds the portal finance ledger',
+  ]],
   ['3.28.1', '17 Nov 2026', [
     'Highlights and the daily pop-up now name the unit: "Synchronised Wanakbori TPS Unit 3 · 652 MW", "Tripped / forced outage KLTPS-4", "Back from outage WTPS-3" (a unit back from an outage was shown as tripped)',
   ]],

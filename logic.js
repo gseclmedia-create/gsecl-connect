@@ -60,7 +60,7 @@ const STATIONS = [
     {key: 'DGBPS_2', rt: ['Dhuvaran (Gas)(I+II)+(III)', 1], label: 'DGBPS Stage-II (GT2+STG2)', sg: [/^DGBPS_2_/], dc: [/^DGBPS_2_/],
      sldcNames: ['DGB-GT2', 'DGB-STG2'], units: {dgb3: ['GT-2', 'DGB-GT2'], dgb4: ['STG-2', 'DGB-STG2']}},
     {key: 'DGBPS_3', rt: ['Dhuvaran (Gas)(I+II)+(III)', 2], label: 'DGBPS Stage-III (GT3+STG3)', sg: [/^DGBPS_3_/], dc: [/^DGBPS_3_/],
-     sldcNames: ['DGB-GT3', 'DGB-STG3'], units: {dg21: ['GT3+STG3', null]}},
+     sldcNames: ['DGB-GT3', 'DGB-STG3'], units: {dg21: ['GT3+STG3', 'DGB-GT3+STG3']}},
   ]},
   {station: 'Utran GBPS', fuel: 'Gas', sldc: /^(UCCGP|UGBPS)/, blocks: [
     {key: 'UGBPS_2', rt: ['Utran(Gas)(II)', 0], label: 'UGBPS Stage-II', sg: [/^UGBPS_2_/], dc: [/^UGBPS_2_/], units: {
@@ -204,30 +204,71 @@ function blockStat(pts) {
 /** A unit counts as generating only above this. Gas units (Dhuvaran, Utran) read a few MW negative when
  *  stopped (auxiliary drawal), which would otherwise show as false generation: anything up to 2 MW is 0. */
 const RUN_MW = 2;
-// A unit is synchronised once it has generated above SYNC_MW for SYNC_MIN minutes: only then is its outage row
-// dropped and the sync alert raised (a few MW while rolling or on trial is not a synchronisation).
-const SYNC_MW = 10, SYNC_MIN = 5;
-const SYNC = {since: {}};
-/** Since when each unit has been above SYNC_MW (at first sight, from the phone's own unit readings). */
-function syncTrack(snap) {
-  if (!snap || !snap.ok) return;
-  const now = Date.now(), fresh = [];
-  for (const s of snap.stations) for (const b of s.blocks) for (const u of b.units) {
-    if ((u.mw ?? 0) > SYNC_MW) { if (!SYNC.since[u.key]) { SYNC.since[u.key] = now; fresh.push(u.key); } }
-    else if (u.mw !== null) delete SYNC.since[u.key];
-  }
-  if (!fresh.length || typeof hasNative !== 'function' || !hasNative('unitHistoryRead')) return;
-  try {
-    const rows = Native.unitHistoryRead(String(now - 30 * 60e3), String(now), fresh.join(',')).split('\n').filter(Boolean).map(l => l.split(','));
-    fresh.forEach((k, i) => {
-      let t = SYNC.since[k];
-      for (let j = rows.length - 1; j >= 0; j--) { const v = rows[j][i + 1]; if (v === '' || v === undefined) continue; if (+v > SYNC_MW) t = +rows[j][0]; else break; }
-      SYNC.since[k] = Math.min(SYNC.since[k], t);
-    });
-  } catch (e) { /* from now on */ }
+// ---- synchronisation or telemetry? (the same rules in SyncSense.kt and, on the service, syncScan_)
+// A start is a synchronisation only if the load is seen coming up from zero and then holds above SYNC_MW for SYNC_MIN
+// minutes. A reading that jumps from zero straight back to a large part of the earlier load is the plant's telemetry
+// coming back, not a start, unless SLDC's outage list shows the unit really was out. The time given is the moment the
+// load left zero (worked back along its rise), not the end of the 10 minutes.
+const SYNC_MW = 10, SYNC_MIN = 10, SYNC_GAP_MIN = 12;
+const SYNC_FAST = /^(uk\d|kh\d|dgb|dg21|ut2)/;   // hydro and gas sets load within a minute or two: a jump alone proves nothing
+/**
+ * samples [[t, MW]] oldest first; outs: start times (ms) of the unit's rows in SLDC's outage list; mates: [[t, MW]] lists of
+ * the station's other units; fast: hydro / gas. {state: 'none' | 'stopped' | 'running' | 'starting' | 'synced' | 'reconnected',
+ * at, from, to (ms: the start lies between), exact}.
+ */
+function syncScan(samples, outs, mates, fast) {
+  const a = (samples || []).filter(p => p && p[1] !== null && p[1] !== undefined && isFinite(p[1]));
+  if (!a.length) return {state: 'none'};
+  let z = a.length - 1; while (z >= 0 && a[z][1] > RUN_MW) z--;
+  if (z === a.length - 1) return {state: 'stopped'};
+  if (z < 0) return {state: 'running'};                                              // never seen at zero
+  let z0 = z; while (z0 > 0 && a[z0 - 1][1] <= RUN_MW) z0--;
+  let pi = z0 - 1; while (pi >= 0 && a[pi][1] <= SYNC_MW) pi--;
+  const prior = pi >= 0 ? a[pi] : null, first = a[z + 1], last = a[a.length - 1], zeroMs = a[z][0] - a[z0][0];
+  const listed = (outs || []).some(t => t > 0 && t <= first[0] + 6e5 && (!prior || t >= prior[0] - 30 * 6e4));
+  const hole = first[0] - a[z][0] > SYNC_GAP_MIN * 6e4;                             // the rise was not seen
+  const jump = first[1] >= Math.max(40, prior ? 0.4 * prior[1] : 40);
+  // the station's other units going to zero and coming back in the same readings: the link, not the machines
+  const near = (l, t) => { let b = null; l.forEach(p => { if (p[1] !== null && (!b || Math.abs(p[0] - t) < Math.abs(b[0] - t))) b = p; }); return b && Math.abs(b[0] - t) < 18e4 ? b[1] : null; };
+  const together = (mates || []).some(m => { const before = prior ? near(m, prior[0]) : null, at = near(m, a[z][0]), back = near(m, first[0]); return before > SYNC_MW && at !== null && at <= RUN_MW && back > SYNC_MW; });
+  let tS = a.length - 1; while (tS > z + 1 && a[tS - 1][1] > SYNC_MW) tS--;
+  const held = last[1] > SYNC_MW && last[0] - a[tS][0] >= SYNC_MIN * 6e4;
+  const link = !listed && prior && (together || (hole || jump) && (!fast || zeroMs < 10 * 6e4));
+  if (link) return {state: 'reconnected', from: a[z0][0], to: first[0]};
+  if (!held) return {state: 'starting', from: a[z][0], to: first[0]};
+  let at = (a[z][0] + first[0]) / 2; const n = a[z + 2];
+  if (!hole && !jump && n && n[0] - first[0] <= 6e5 && n[1] > first[1]) at = first[0] - first[1] / ((n[1] - first[1]) / (n[0] - first[0]));
+  at = Math.max(a[z][0], Math.min(first[0], at));
+  return {state: 'synced', at: Math.round(at), from: a[z][0], to: first[0], exact: first[0] - a[z][0] <= 4 * 6e4};
 }
-const syncMinutes = key => SYNC.since[key] ? (Date.now() - SYNC.since[key]) / 60e3 : 0;
-const unitSynced = u => !!u && (u.mw ?? 0) > SYNC_MW && syncMinutes(u.key) >= SYNC_MIN;
+const syncHm = t => { const d = new Date(t); return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`; };
+/** "at 14:32" / "about 14:20 (between 14:05 and 14:35)". */
+const syncWhen = x => !x || !x.at ? '' : x.exact ? 'at ' + syncHm(x.at) : `about ${syncHm(x.at)} (between ${syncHm(x.from)} and ${syncHm(x.to)})`;
+const SYNC = {mem: {}, info: {}, at: {}};
+/** Reads each generating unit's recent record (the device's own, else what this page has seen) and judges it. */
+function syncTrack(snap, rows) {
+  if (!snap || !snap.ok || snap.stale) return;                                       // an old feed file says nothing about now
+  const now = Date.now(), outOf = {};
+  (rows || []).forEach(r => { const t = (() => { const m = String(r.since || '').match(/(\d{1,2})\/(\d{1,2})\/(\d{4})\s*(\d{1,2})?:?(\d{2})?/); return m ? new Date(+m[3], m[2] - 1, +m[1], +(m[4] || 0), +(m[5] || 0)).getTime() : 0; })(); if (t) (outOf[normName(r.unit)] ||= []).push(t); });
+  for (const s of snap.stations) {
+    const units = s.blocks.flatMap(b => b.units), due = [];
+    units.forEach(u => {
+      if (u.mw === null) return;
+      const m = SYNC.mem[u.key] ||= []; if (!m.length || now - m[m.length - 1][0] > 2e4) m.push([now, u.mw]); if (m.length > 1500) m.splice(0, 300);
+      if (u.mw <= SYNC_MW) { delete SYNC.info[u.key]; return; }
+      const i = SYNC.info[u.key];
+      if (!i || i.state === 'starting' || now - (SYNC.at[u.key] || 0) > 30 * 6e4) due.push(u);
+    });
+    if (!due.length) continue;
+    const keys = units.map(u => u.key), hist = {}; keys.forEach(k => { hist[k] = []; });
+    try { if (typeof hasNative === 'function' && hasNative('unitHistoryRead')) Native.unitHistoryRead(String(now - 30 * 36e5), String(now), keys.join(',')).split('\n').forEach(l => { const v = l.split(','); if (v.length > keys.length) keys.forEach((k, i) => { if (v[i + 1] !== '') hist[k].push([+v[0], +v[i + 1]]); }); }); } catch (e) { /* from this page's own readings */ }
+    keys.forEach(k => { const h = hist[k], lastT = h.length ? h[h.length - 1][0] : 0; (SYNC.mem[k] || []).forEach(p => { if (p[0] > lastT + 2e4 || !h.length) h.push(p); }); });
+    due.forEach(u => { SYNC.at[u.key] = now; SYNC.info[u.key] = syncScan(hist[u.key], outOf[normName(u.sldc)] || [], keys.filter(k => k !== u.key).map(k => hist[k]), SYNC_FAST.test(u.key)); });
+  }
+}
+const syncMinutes = key => { const m = SYNC.mem[key] || []; let i = m.length - 1; while (i > 0 && m[i - 1][1] > SYNC_MW) i--; return m.length ? (Date.now() - m[i][0]) / 6e4 : 0; };
+/** Really generating: synchronised, or running all along (also after a telemetry break); not while still starting. */
+const unitSynced = u => { if (!u || (u.mw ?? 0) <= SYNC_MW) return false; const i = SYNC.info[u.key]; return !!i && (i.state === 'synced' || i.state === 'reconnected' || i.state === 'running' && syncMinutes(u.key) >= SYNC_MIN); };
 const runMw = v => v === null || v === undefined || !isFinite(v) ? v : v > RUN_MW ? v : 0;
 const nowText = () => new Date().toLocaleString('en-GB', {hour12: false}).replace(',', '');
 
@@ -311,8 +352,10 @@ function buildSnapshot(p, rt = {}) {
       const sgFeed = sumSelected(p.sg, b.sg, usedSg), dcFeed = sumSelected(p.dc, b.dc, usedDc);
       const r = rt[b.key], api = sldcApiBlock(b.key);
       // schedule and DC: the SLDC API's block figures first; SLDC's real-time page, then the GSECL feed, only without them
-      const sg = api && api.sg !== null ? api.sg : r?.sg ?? sgFeed;
-      const sgSrc = api && api.sg !== null ? 'SLDC API' : r?.sg != null ? 'SLDC' : sgFeed !== null ? 'GSECL feed' : null;
+      // SLDC's real-time page can keep a stopped block's last schedule: GSECL's own file with SG 0 and DC 0 is taken instead
+      const zero = sgFeed === 0 && dcFeed === 0 && r?.sg > 0 && Object.keys(b.units).every(k => k in p.units && p.units[k] <= RUN_MW);
+      const sg = api && api.sg !== null ? api.sg : zero ? 0 : r?.sg ?? sgFeed;
+      const sgSrc = api && api.sg !== null ? 'SLDC API' : zero ? 'GSECL feed' : r?.sg != null ? 'SLDC' : sgFeed !== null ? 'GSECL feed' : null;
       const dc = api && api.dc !== null ? api.dc : dcFeed;
       const dcSrc = api && api.dc !== null ? 'SLDC API' : dcFeed !== null ? 'GSECL feed' : null;
       let gen = null;
@@ -512,6 +555,20 @@ function outDateKey(s) {
 }
 
 /**
+ * Dhuvaran Stage-III is one unit in the feed (GT3+STG3); SLDC lists its gas and steam turbine separately. Shown as one row:
+ * both rows joined (capacity added, the earlier start), or the one listed, under the unit's own name.
+ */
+function mergeStage3(rows) {
+  const is = r => /^DGB(S?TG3|GT3)$/.test(normName(r.unit)), l = rows.filter(is);
+  if (!l.length) return rows;
+  const rank = t => ({Forced: 0, Planned: 1, Outage: 2, RSD: 3})[t] ?? 4, main = l.slice().sort((a, b) => rank(a.type) - rank(b.type))[0], since = l.slice().sort((a, b) => outDateKey(a.since) - outDateKey(b.since))[0].since;
+  const sum = k => { const v = l.map(r => parseFloat(r[k])).filter(isFinite); return v.length ? String(+v.reduce((a, b) => a + b, 0).toFixed(1)) : main[k]; };
+  const one = {...main, parts: l, unit: 'DGB-GT3+STG3', since, cap: sum('cap'), force: sum('force'), plan: sum('plan'), reason: [...new Set(l.map(r => r.reason).filter(Boolean))].join(' / ')};
+  if (l.length === 1) one.reason = `${l[0].unit}: ${one.reason || ''}`.trim();
+  return rows.map(r => is(r) ? (r === l[0] ? one : null) : r).filter(Boolean);
+}
+
+/**
  * SLDC can list one unit several times (an old RSD row left over and a newer forced-outage row). Only each
  * unit's latest row (by outage start; the lower row if equal) is its present state; the others are counted in
  * r.older so the screen can say so.
@@ -523,7 +580,7 @@ function latestOutages(rows) {
     if (!b || outDateKey(r.since) >= outDateKey(b.r.since)) best.set(k, {r, i, older: b ? b.older + 1 : 0});
     else b.older++;
   });
-  return [...best.values()].sort((a, b) => a.i - b.i).map(({r, older}) => older ? {...r, older} : r);
+  return mergeStage3([...best.values()].sort((a, b) => a.i - b.i).map(({r, older}) => older ? {...r, older} : r));
 }
 
 /**
@@ -532,13 +589,13 @@ function latestOutages(rows) {
  */
 function withoutSynced(rows, snap) {
   if (!snap || !snap.ok) return {rows, synced: []};
-  syncTrack(snap);
+  syncTrack(snap, rows);
   const unit = {};
   for (const s of snap.stations) for (const b of s.blocks) for (const u of b.units) if (u.sldc) unit[normName(u.sldc)] = u;
   const keep = [], synced = [];
   for (const r of rows) {
     const u = unit[normName(r.unit)];
-    if (unitSynced(u)) synced.push({...r, mw: u.mw}); else keep.push(r);
+    if (unitSynced(u)) synced.push({...r, mw: u.mw, sync: SYNC.info[u.key]}); else keep.push(r);
   }
   return {rows: keep, synced};
 }

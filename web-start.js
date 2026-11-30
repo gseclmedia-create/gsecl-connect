@@ -7,6 +7,8 @@
   if (window.top !== window.self) { try { window.top.location = window.self.location.href; } catch (e) { document.documentElement.innerHTML = ''; } return; }
   const S = () => window.webSession, api = (a, p) => window.webApi(a, p || {});
   const $ = id => document.getElementById(id);
+  // GSECL Connect or GSECL Logbook (web): the same sign-in, the name and subtitle from config.js
+  const W = window.GSECL_WEB || {}, NAME = W.title || 'GSECL Connect', SUB = W.subtitle || 'Generation · DSM · Coal · Safety · Employees';
 
   // ---------------------------------------------------------------- start the app's scripts in order
   async function startApp() {
@@ -40,7 +42,7 @@
     reset: 'Enter your employee number. A 6-digit code is e-mailed to the address registered for you; then you choose a new password.',
     verify: '', newpw: 'Your e-mail is confirmed. Choose your new password: at least 8 characters, with letters and numbers, without your employee number.',
     change: 'Changing the password signs you out on your other devices.',
-    waiting: 'Your registration has been sent to the super administrator. You can use GSECL Connect once it is approved; you will get an e-mail. Then tap “Check again”.',
+    waiting: 'Your registration has been sent to the super administrator. You can use ' + NAME + ' once it is approved; you will get an e-mail. Then tap “Check again”.',
   };
   /** A registration waiting for (or refused) approval by a super administrator. */
   const waits = () => { const a = ((S().user || {}).approval) || 'approved'; return a !== 'approved'; };
@@ -50,8 +52,8 @@
     box.id = 'webLogin';
     box.innerHTML = `<div class="wl-col">
       <div class="wl-logo"><img src="gsecl_logo.png" alt="GSECL"></div>
-      <h1>GSECL Connect</h1><div class="wl-org">GUJARAT STATE ELECTRICITY CORPORATION LTD.</div><div class="wl-bar"></div>
-      <div class="wl-sub">Generation · DSM · Coal · Safety · Employees</div>
+      <h1>${NAME}</h1><div class="wl-org">GUJARAT STATE ELECTRICITY CORPORATION LTD.</div><div class="wl-bar"></div>
+      <div class="wl-sub">${SUB}</div>
       <form class="wl-card" id="wlForm" autocomplete="on" novalidate>
         <h2 id="wlTitle"></h2><div class="wl-line"></div><p id="wlInfo"></p>
         <input id="wlEmp" name="username" autocomplete="username" placeholder="Employee number" autocapitalize="off" spellcheck="false">
@@ -75,7 +77,7 @@
       </form>
       <p class="wl-foot">🔒 Secure sign-in · codes go only to your registered e-mail or mobile</p>
       <p class="wl-foot">For GSECL employees. Sign in with your employee number.<br>Developed by A D Bhatt, EE, GSECL</p>
-      <p class="wl-foot wl-ios" id="wlIos" hidden>On iPhone: tap <b>Share</b> › <b>Add to Home Screen</b> to open GSECL Connect like an app.</p>
+      <p class="wl-foot wl-ios" id="wlIos" hidden>On iPhone: tap <b>Share</b> › <b>Add to Home Screen</b> to open ${NAME} like an app.</p>
     </div>`;
     document.body.appendChild(box);
     $('wlForm').addEventListener('submit', e => { e.preventDefault(); submit(); });
@@ -104,7 +106,7 @@
     $('wlTitle').textContent = TITLES[mode];
     $('wlInfo').textContent = INFO[mode];
     $('wlGo').textContent = { signin: 'Sign in', first: 'Send code to my e-mail', reset: 'Send code to my e-mail', verify: 'Verify', newpw: 'Save password', change: 'Save password', waiting: 'Check again' }[mode];
-    if (mode === 'waiting' && ((S().user || {}).approval) === 'rejected') $('wlInfo').textContent = 'Your registration for GSECL Connect was not approved. Please contact the administrator.';
+    if (mode === 'waiting' && ((S().user || {}).approval) === 'rejected') $('wlInfo').textContent = 'Your registration for ' + NAME + ' was not approved. Please contact the administrator.';
     $('wlLeave').textContent = mode === 'change' ? 'Cancel' : 'Sign out';
     ['wlPass', 'wlCur', 'wlNew', 'wlNew2', 'wlOtp'].forEach(i => { $(i).value = ''; });
     say('', false); refresh();
