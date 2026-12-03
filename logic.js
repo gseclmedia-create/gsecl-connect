@@ -97,6 +97,36 @@ const TECH_MIN_BLOCK_NOTE = {
   UGBPS_2: 'Tech-min: 188 MW (GT + STG)',
 };
 
+/** GSECL rows of SLDC's merit-order list -> block key (+ fuel note for gas stations). Order matters: first match wins. */
+const MERIT_PATTERNS = [
+  [/^BLTPS\b/, 'BLTPS'],
+  [/^WANAKBORI TPS-\s*8\b/, 'WTPS8'],
+  [/^WANAKBORI TPS-\s*3\b/, 'WTPS_3'],
+  [/^WANAKBORI TPS.*UNIT NO\s*7\b/, 'WTPS_7'],
+  [/^WANAKBORI TPS.*UNIT NO\s*1\s*,\s*2/, 'WTPS_12456'],
+  [/^UKAI\s*-\s*TPS\s*3\s*&\s*5\b/, 'UTPS_35'],
+  [/^UKAI\s*-\s*TPS-?\s*6\b/, 'UTPS6'],
+  [/^UKAI\s*-\s*TPS-?\s*4\b/, 'UTPS_4'],
+  [/^GANDHINAGAR TPS.*UNIT NO\s*5\b/, 'GTPS5'],
+  [/^GANDHINAGAR TPS.*UNIT NO\s*3\s*,\s*4\b/, 'GTPS34'],
+  [/^KLTPS\s*3\b/, 'KLTPS1-3', 'KLTPS 3'],
+  [/^KLTPS\s*4\b/, 'KLTPS4'],
+  [/^SIKKA\b/, 'STPS_3_4'],
+  [/^UTRAN-II.*HIGH SEAS/, 'UGBPS_2', 'High-seas gas'],
+  [/^UTRAN-II.*SPOT/, 'UGBPS_2', 'GSPC spot gas'],
+  // Stage-I (from 01.12.2026): two rates for each gas, running more or less than 10 hours ("CCPP I", never II / III)
+  [/^DHUVARAN CCPP[-\s]*I\b(?!I).*MORE THAN 10.*HIGH SEA/, 'DGBPS_1', 'High-seas gas, over 10 h'],
+  [/^DHUVARAN CCPP[-\s]*I\b(?!I).*LESS THAN 10.*HIGH SEA/, 'DGBPS_1', 'High-seas gas, under 10 h'],
+  [/^DHUVARAN CCPP[-\s]*I\b(?!I).*MORE THAN 10.*SPOT/, 'DGBPS_1', 'GSPC spot gas, over 10 h'],
+  [/^DHUVARAN CCPP[-\s]*I\b(?!I).*LESS THAN 10.*SPOT/, 'DGBPS_1', 'GSPC spot gas, under 10 h'],
+  [/^DHUVARAN CCPP[-\s]*I\b(?!I).*HIGH SEA/, 'DGBPS_1', 'High-seas gas'],
+  [/^DHUVARAN CCPP[-\s]*I\b(?!I).*SPOT/, 'DGBPS_1', 'GSPC spot gas'],
+  [/^DHUVARAN CCPP-\s*III.*HIGH SEAS/, 'DGBPS_3', 'High-seas gas'],
+  [/^DHUVARAN CCPP-\s*II\b.*HIGH SEAS/, 'DGBPS_2', 'High-seas gas'],
+  [/^DHUVARAN CCPP-\s*III.*SPOT/, 'DGBPS_3', 'GSPC spot gas'],
+  [/^DHUVARAN CCPP-\s*II\b.*SPOT/, 'DGBPS_2', 'GSPC spot gas'],
+];
+
 /** Merit order on variable cost (Rs/kWh) — SLDC "Merit order on the basis of agreement for variable cost", 25.09.2026.
  *  Built-in first entry of the merit-order history; later revisions are read from SLDC's PDF (see sldcMeritCheck). */
 const MERIT_BUILTIN = {
@@ -136,6 +166,8 @@ function meritHistory() {
     }
     delete e.blocks.DGBPS;
   }
+  // revisions with their full list are matched again with today's rules (Dhuvaran Stage-I rows were not known before 3.30.4)
+  for (const e of h) if (Array.isArray(e.all) && e.all.length > 20) { const b = meritBlocksOf(e.all); if (Object.keys(b).length >= 10) e.blocks = b; }
   for (const B of [MERIT_BUILTIN, MERIT_BUILTIN_2])
     if (!h.some(e => e.fileDate === B.fileDate || (e.file && e.file === B.file))) h.push({...B, source: 'built-in'});
   return h.sort((a, b) => fileDateKey(a.fileDate) - fileDateKey(b.fileDate) || String(a.stamp || '').localeCompare(String(b.stamp || '')));
@@ -759,7 +791,7 @@ function meritLink(html) {
   let m;
   while ((m = re.exec(html))) {
     const href = m[1].trim(), text = m[2].replace(/<[^>]+>/g, ' ');
-    if (/merit\s*order/i.test(text) || /realtimedata\/(mosldc|merit)/i.test(href)) links.push(href);
+    if (/merit\s*order/i.test(text) || /realtimedata\/(mosldc|merit|\d{8}mo)/i.test(href)) links.push(href);      // file names change: MOSLDC…, Meritorder, 01122026MOwith…
   }
   if (!links.length) return null;
   const info = href => {
@@ -785,29 +817,17 @@ function loadPdfJs() {
 
 // ---------------------------------------------------------------- merit-order PDF reader (pdf.js, loaded on demand)
 
-/** GSECL rows of SLDC's merit-order list -> block key (+ fuel note for gas stations). Order matters: first match wins. */
-const MERIT_PATTERNS = [
-  [/^BLTPS\b/, 'BLTPS'],
-  [/^WANAKBORI TPS-\s*8\b/, 'WTPS8'],
-  [/^WANAKBORI TPS-\s*3\b/, 'WTPS_3'],
-  [/^WANAKBORI TPS.*UNIT NO\s*7\b/, 'WTPS_7'],
-  [/^WANAKBORI TPS.*UNIT NO\s*1\s*,\s*2/, 'WTPS_12456'],
-  [/^UKAI\s*-\s*TPS\s*3\s*&\s*5\b/, 'UTPS_35'],
-  [/^UKAI\s*-\s*TPS-?\s*6\b/, 'UTPS6'],
-  [/^UKAI\s*-\s*TPS-?\s*4\b/, 'UTPS_4'],
-  [/^GANDHINAGAR TPS.*UNIT NO\s*5\b/, 'GTPS5'],
-  [/^GANDHINAGAR TPS.*UNIT NO\s*3\s*,\s*4\b/, 'GTPS34'],
-  [/^KLTPS\s*3\b/, 'KLTPS1-3', 'KLTPS 3'],
-  [/^KLTPS\s*4\b/, 'KLTPS4'],
-  [/^SIKKA\b/, 'STPS_3_4'],
-  [/^UTRAN-II.*HIGH SEAS/, 'UGBPS_2', 'High-seas gas'],
-  [/^UTRAN-II.*SPOT/, 'UGBPS_2', 'GSPC spot gas'],
-  [/^DHUVARAN CCPP-\s*III.*HIGH SEAS/, 'DGBPS_3', 'High-seas gas'],
-  [/^DHUVARAN CCPP-\s*II\b.*HIGH SEAS/, 'DGBPS_2', 'High-seas gas'],
-  [/^DHUVARAN CCPP-\s*III.*SPOT/, 'DGBPS_3', 'GSPC spot gas'],
-  [/^DHUVARAN CCPP-\s*II\b.*SPOT/, 'DGBPS_2', 'GSPC spot gas'],
-];
-
+/** GSECL blocks of a revision's full list [[rank, name, cost, remark]]: {key: [[cost, rank, note?]]}, lowest first. */
+function meritBlocksOf(all) {
+  const blocks = {};
+  for (const [rank, nm, cost] of all || []) {
+    const p = MERIT_PATTERNS.find(([re]) => re.test(String(nm).toUpperCase()));
+    if (!p || cost === null || cost === undefined) continue;
+    (blocks[p[1]] = blocks[p[1]] || []).push(p[2] ? [cost, rank, p[2]] : [cost, rank]);
+  }
+  for (const k of Object.keys(blocks)) blocks[k].sort((a, b) => a[0] - b[0]);
+  return blocks;
+}
 /** Rows "rank  NAME ...  cost  remarks" -> {blocks: {key: [[cost, rank, note?]]}, total, asOf}. */
 function parseMeritLines(lines) {
   const blocks = {}, all = [];

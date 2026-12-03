@@ -100,6 +100,8 @@ async function spLoad(force = false, quiet = false) {
   } else return;
   if (quiet && document.activeElement && /^sp_/.test(document.activeElement.id || '')) return;   // typing: show it at the next redraw
   spKeepTyped();
+  // an entry form not typed into follows the new copy (an import, or another phone, may have entered that day)
+  Object.keys(SP.edit || {}).forEach(k => { const v = SP.edit[k]; if (v && !v.typed && v.date) SP.edit[k] = spStart(k, v.date, v.plant); });
   kRender();
 }
 
@@ -108,7 +110,10 @@ function spKeepTyped() {
   if (!$('sp_date') || !SP.edit[SP.form]) return;
   const v = spRead();
   if (v.dem_text) { if (v.dem_hrs === '') v.dem_hrs = v.dem_text; delete v.dem_text; }
-  SP.edit[SP.form] = {...SP.edit[SP.form], ...v};
+  // typed = a figure differs from what the form opened with (worked-out fields such as availability do not count)
+  const cur = SP.edit[SP.form], same = (x, y) => (x === '' || x === null || x === undefined ? '' : +x) === (y === '' || y === null || y === undefined ? '' : +y) || String(x ?? '') === String(y ?? '');
+  const typed = cur.typed || Object.keys(v).some(k => !['availability_days', 'max_capacity_mt', 'max_capacity_days', 'balance', 'wagon_hr', 'dem_text', 'date', 'plant'].includes(k) && !same(v[k], cur[k]));
+  SP.edit[SP.form] = {...cur, ...v, typed};
 }
 
 const spClock = () => (SP.last ? new Date(SP.last).toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit', second: '2-digit'}) : '—');

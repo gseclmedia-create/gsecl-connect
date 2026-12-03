@@ -1730,6 +1730,18 @@ $('accPass').addEventListener('click', () => { if (hasNative('changePassword')) 
 
 /** What's new in each version (Profile › About): interface and feature changes users notice, the newest first. */
 const RELEASE_NOTES = [
+  ['3.30.4', '3 Dec 2026', [
+    'Merit order: Dhuvaran Stage-I (CCPP I) is now read from SLDC’s list, with its four rates (high-seas and spot gas, running more or less than 10 hours)',
+    'SLDC’s new merit-order file names are recognised; a list stored earlier is read again with the new rows',
+  ]],
+  ['3.30.3', '2 Dec 2026', [
+    'Coal: after a dashboard import the coal pages read the sheet again at once and show the imported stock date; the entry form shows the new figures (unless you are typing)',
+    'Dashboard import says so when the Google Sheet script is still the old one (coal then goes under the previous day)',
+  ]],
+  ['3.30.2', '2 Dec 2026', [
+    'Solar › dashboard import: solar and hydro are saved for the previous day (the report’s generation day); coal and lignite stock for the report’s own date (the present stock)',
+    'The one-page Morning Dashboard can be imported too: coal and lignite stock, receipt and days of each station',
+  ]],
   ['3.30.1', '30 Nov 2026', [
     'Schedule (SG) of a stopped block no longer jumps to the old value of the SLDC real-time page when the GSECL file gives SG 0 and DC 0 (WTPS Unit 8)',
   ]],
