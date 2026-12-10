@@ -10,12 +10,12 @@
   'use strict';
   const CFG = window.GSECL_WEB || {};
   // The same bridge serves GSECL Connect (web) and GSECL Logbook (web): each keeps its own sign-in and saved copies.
-  const LOGBOOK = CFG.app === 'logbook', KIND = LOGBOOK ? 'logbook-web' : 'web', PFX = LOGBOOK ? 'gl:' : 'gc:';
+  const LOGBOOK = CFG.app === 'logbook', KIND = LOGBOOK ? 'logbook-web' : 'web', PFX = CFG.pilot ? 'gp:' : LOGBOOK ? 'gl:' : 'gc:';   // the server pilot keeps its own sign-in
   const enc = new TextEncoder(), dec = new TextDecoder();
   const b64 = buf => { const b = new Uint8Array(buf); let s = ''; for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode.apply(null, b.subarray(i, i + 0x8000)); return btoa(s); };
   const unb64 = s => { const r = atob(s), b = new Uint8Array(r.length); for (let i = 0; i < r.length; i++) b[i] = r.charCodeAt(i); return b; };
   const cat = (...a) => { const n = a.reduce((t, x) => t + x.length, 0), o = new Uint8Array(n); let p = 0; a.forEach(x => { o.set(x, p); p += x.length; }); return o; };
-  const LS = { get: k => { try { return localStorage.getItem(k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(k, v); return true; } catch (e) { return false; } }, del: k => { try { localStorage.removeItem(k); } catch (e) { /* none */ } } };
+  const LSP = CFG.pilot ? 'gp:' : '', LS = { get: k => { try { return localStorage.getItem(LSP + k); } catch (e) { return null; } }, set: (k, v) => { try { localStorage.setItem(LSP + k, v); return true; } catch (e) { return false; } }, del: k => { try { localStorage.removeItem(LSP + k); } catch (e) { /* none */ } } };
 
   // ---------------------------------------------------------------- IndexedDB (keys that never leave the browser)
   const idb = (() => {
@@ -88,7 +88,7 @@
     otpExpired() { TAB.set('otp_at', '0'); },
     /** Removes the sign-in and every saved copy; wipeChat also forgets this browser's chat keys. */
     signOut(wipeChat) {
-      ['token', 'user', 'otp_at'].forEach(k => TAB.del(k)); ['fois'].forEach(k => SS.del(k)); SS.clear('cache:'); SS.clear('chat');
+      ['token', 'user', 'otp_at', 'sp'].forEach(k => TAB.del(k)); ['fois'].forEach(k => SS.del(k)); SS.clear('cache:'); SS.clear('chat');
       if (wipeChat) idb.del('chat').catch(() => {});
     },
     get reason() { return LS.get('gsecl_signout') || ''; }, set reason(v) { if (v) LS.set('gsecl_signout', v); else LS.del('gsecl_signout'); },
@@ -105,16 +105,97 @@
     try { const keys = await caches.keys(); await Promise.all(keys.filter(k => LOGBOOK ? k.startsWith('logbook:') : (k.startsWith('connect:') || k.indexOf(':') < 0)).map(k => caches.delete(k))); } catch (e) { /* none */ }
     location.reload();
   }
+  // ---------------------------------------------------------------- the GSECL server (as the Android app 3.32+)
+  // Reading screens Google lists in the server pass come from the server; any failure there -> Google, unseen. Saves
+  // Google lists in "w" (groups the server owns) are made on the server itself; a save that may have reached it is never
+  // sent to Google as well (it would be made twice). Only when this page is on the server's own site (no cross-site calls).
+  const SRV = {
+    WRITE: /^(save_|delete_|publish_|post_|send_|block_|reset_|release_|unlock_|unblock_)|_(upload|import|action|remark|add_files)$|^(pnp_upload|dashboard_import|update_profile|upload_photo|lb_save|lb_approve)$/,
+    pauseUntil: 0, last: {},
+    pass() { try { return JSON.parse(TAB.get('sp') || 'null'); } catch (e) { return null; } },
+    set(p) { if (p) TAB.set('sp', JSON.stringify(p)); else TAB.del('sp'); },
+    tag(body) { const p = this.pass(); if (!p || p.e - Date.now() < 2 * 3600e3) body.sp_want = 1; if (p) body.sp_have = 1; },
+    fromGoogle(action, j) {
+      if (action === 'logout') return this.set(null);
+      if (j.sp && j.sp.t && String(j.sp.u || '').startsWith('https://')) this.set(j.sp);
+      if (j.sp_off === 1 && this.pass()) this.set(null);
+    },
+    note(action, params, src) { this.last[action] = src; if (action === 'batch') ((params && params.calls) || []).forEach(c => { if (c && c.action) this.last[c.action] = src; }); },
+    async tryCall(action, params) {
+      if (CFG.pilot) return null;   // pilot: every request goes to the staging service (its own copy), never to the live server's saves
+      const p = this.pass(), now = Date.now();
+      if (!p || !(p.e > now + 60000)) return null;
+      let u; try { u = new URL(p.u); } catch (e) { return null; }
+      if (u.origin !== location.origin) return null;
+      const save = (p.w || []).includes(action);
+      if (!save) {
+        if (now < this.pauseUntil) return null;
+        const allowed = p.a || [];
+        if (action === 'batch') { const c = params.calls || []; if (!c.length || !c.every(x => x && allowed.includes(x.action))) return null; }
+        else if (!allowed.includes(action)) return null;
+      }
+      const body = Object.assign({}, params, { action, sp: p.t, device_id: deviceId, app_kind: KIND, app_ver: CFG.version || '' });
+      let j;
+      try {
+        const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), save || action === 'file' ? 30000 : 8000);
+        const r = await fetch(p.u, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' }, signal: ctl.signal, credentials: 'omit' });
+        clearTimeout(timer);
+        if (r.status === 502 || r.status === 503 || r.status === 504 && !save) { this.pauseUntil = now + 5 * 60000; return null; }   // the service is not running: nothing was done
+        const t = await r.text();
+        if (!r.ok || !t.trim().startsWith('{')) throw new Error('HTTP ' + r.status);
+        j = JSON.parse(t);
+      } catch (e) {
+        if (action !== 'file') this.pauseUntil = now + 5 * 60000;   // a slow file is no sign the service is down
+        return save ? { ok: false, data: null, error: 'The save could not be confirmed. Please check the list before saving again.', code: 0 } : null;
+      }
+      if (j.success && j.data) {
+        if (action === 'batch') { const res = j.data.results || []; if (res.length !== (params.calls || []).length || !res.every(x => x && x.success)) return null; }
+        return { ok: true, data: j.data, error: '', code: 200 };
+      }
+      const code = Number(j.code) || 0;
+      if (j.sp_bad === 1 || code === 401) { this.set(null); return null; }       // Google gives a new pass at the next call
+      if (save && (j.final || (code >= 400 && code < 500 && code !== 409 && code !== 429))) return { ok: false, data: null, error: j.error || 'Not saved', code };   // the server's own answer
+      if (code === 409 || code === 429 || code >= 500) this.pauseUntil = now + 5 * 60000;
+      return null;
+    },
+  };
   async function api(action, params) {
+    if (Session.token && !LOGBOOK) { const r = await SRV.tryCall(action, params || {}); if (r) { SRV.note(action, params, 'server'); return r; } }
+    return apiGoogle(action, params);
+  }
+  // ---- group 4: the request goes straight to the GSECL server (this page comes from it), the same body Google would get.
+  // "Not on the server" (409) or no answer: Google answers, as before. A save with no answer is never sent twice.
+  const DIRECT = { url: CFG.directUrl || (!CFG.pilot && !LOGBOOK && /^\/connect\//.test(location.pathname) ? '/api/app' : ''), no: {}, pauseUntil: 0 };
+  async function direct(action, body) {
+    const acts = action === 'batch' ? (body.calls || []).map(c => String(c && c.action || '')) : [action];
+    if (!DIRECT.url || Date.now() < DIRECT.pauseUntil || !acts.length || acts.some(a => DIRECT.no[a])) return null;
+    const save = acts.some(a => SRV.WRITE.test(a) || /password|otp|device_|logout|access_request|crash_report|_action$/.test(a));   // never sent twice
+    try {
+      const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 45000);
+      const r = await fetch(DIRECT.url, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'application/json' }, signal: ctl.signal, credentials: 'omit' });
+      clearTimeout(timer);
+      const t = await r.text();
+      if (!r.ok || !t.trim().startsWith('{')) throw new Error('HTTP ' + r.status);
+      const j = JSON.parse(t);
+      if (j.success === false && Number(j.code) === 409 && j.error === 'Not on the server') { if (action !== 'batch') DIRECT.no[action] = 1; else DIRECT.pauseUntil = Date.now() + 60000; return null; }
+      if (j.success === false && (Number(j.code) === 429 || Number(j.code) === 500 && !save)) { DIRECT.pauseUntil = Date.now() + 5 * 60000; return null; }
+      j.__direct = 1; return j;
+    } catch (e) {
+      DIRECT.pauseUntil = Date.now() + 5 * 60000;
+      return save ? { __direct: 1, success: false, error: 'The save could not be confirmed. Please check the list before saving again.', code: 0 } : null;
+    }
+  }
+  async function apiGoogle(action, params) {
     const url = CFG.scriptUrl;
     if (!url) return { ok: false, data: null, error: 'This copy of the web app is not configured (config.js).', code: 0 };
     const body = Object.assign({}, params || {}, { action });
-    if (Session.token) body.token = Session.token;
+    if (Session.token) { body.token = Session.token; if (!LOGBOOK) SRV.tag(body); }
     body.device_id = deviceId; body.device_name = deviceName;
     body.app_kind = KIND; body.app_ver = CFG.version || '';
     body.fg = document.visibilityState === 'visible' ? 1 : 0;   // only a page on screen counts as "live"    // the service can refuse an out-of-date copy and lists the versions in use
-    let j;
-    try {
+    let j = await direct(action, body);
+    if (j) { if (!LOGBOOK) SRV.last[action] = 'server'; }
+    else try {
       const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 90000);
       const r = await fetch(url, { method: 'POST', body: JSON.stringify(body), headers: { 'Content-Type': 'text/plain;charset=utf-8' }, redirect: 'follow', signal: ctl.signal });
       clearTimeout(timer);
@@ -122,9 +203,12 @@
       if (!r.ok || !t.trim().startsWith('{')) return { ok: false, data: null, error: 'The GSECL Connect service did not respond correctly (' + r.status + '). Try again shortly.', code: r.status };
       j = JSON.parse(t);
     } catch (e) { return { ok: false, data: null, error: navigator.onLine === false ? 'No internet connection. Please check your network.' : 'The GSECL Connect service could not be reached. Try again shortly.', code: 0 }; }
+    const viaServer = !!j.__direct; delete j.__direct;
+    if (!LOGBOOK && !viaServer) SRV.fromGoogle(action, j);
     if (j.renew && action !== 'login') Session.renew(j.renew);
     if (j.update_notice && j.update_notice.reload) freshCopy();   // an older copy of the web app: the newest is loaded
     if (j.success && j.data) {
+      if (!LOGBOOK) { SRV.note(action, params, viaServer ? 'server' : 'google'); if (!viaServer && SRV.WRITE.test(action)) SRV.pauseUntil = Date.now() + 11 * 60000; }   // its own change: read from Google meanwhile
       if (OWN_RECORD.includes(action) && j.data.user) Session.updateUser(j.data.user);
       if (action === 'batch') (j.data.results || []).forEach((x, i) => { const c = (params.calls || [])[i]; if (c && OWN_RECORD.includes(c.action) && x && x.data && x.data.user) Session.updateUser(x.data.user); });
       return { ok: true, data: j.data, error: '', code: 200 };
@@ -168,6 +252,7 @@
   // ---------------------------------------------------------------- Connect
   const BLOCKED = ['login', 'change_password', 'request_otp', 'verify_otp', 'login_otp_request', 'login_otp_verify'];
   window.Connect = {
+    source(action) { return SRV.last[action] || (Object.keys(SRV.last).length ? 'google' : ''); },
     call(id, action, paramsJson) {
       if (BLOCKED.includes(action)) return done('__connectDone', id, false, '', 'Not available here');
       let p = {}; try { p = JSON.parse(paramsJson || '{}'); } catch (e) { p = {}; }

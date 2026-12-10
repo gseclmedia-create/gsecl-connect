@@ -373,6 +373,14 @@ function sldcApiBlock(key) {
   return SLDC_API.blocks[key] || null;
 }
 
+/**
+ * A unit's own live reading (WTPS Unit 8: LOAD ACT VAL from the unit's page, through the GSECL Connect service), set by
+ * the page: {unitKey: {mw, at (ms)}}. Used first for that unit while it is under 3 minutes old; the GSECL feed and then
+ * SLDC only without it.
+ */
+const UNIT_LIVE = {};
+const unitLive = key => { const u = UNIT_LIVE[key]; return u && u.mw !== null && u.mw !== undefined && isFinite(u.mw) && Date.now() - u.at < 3 * 60e3 ? u : null; };
+
 function buildSnapshot(p, rt = {}) {
   const usedSg = new Set(), usedDc = new Set(), usedUnits = new Set();
   // SG/DC totals and deviation stay null when no block carried a value, so "no data" never reads as 0 MW.
@@ -392,12 +400,12 @@ function buildSnapshot(p, rt = {}) {
       const dcSrc = api && api.dc !== null ? 'SLDC API' : dcFeed !== null ? 'GSECL feed' : null;
       let gen = null;
       const units = Object.entries(b.units).map(([key, [label, sldc]]) => {
-        const mw = key in p.units ? runMw(p.units[key]) : null;
+        const own = unitLive(key), mw = own ? runMw(own.mw) : key in p.units ? runMw(p.units[key]) : null;
         if (mw !== null) { usedUnits.add(key); gen = (gen ?? 0) + mw; }
-        return {key, label, sldc, mw, fuel: st.fuel, techMin: TECH_MIN[key] ?? null};
+        return {key, label, sldc, mw, fuel: st.fuel, techMin: TECH_MIN[key] ?? null, src: own ? 'unit' : mw !== null ? 'feed' : null, unitAt: own ? own.at : null};
       });
       // A block with any unit missing from the feed would under-count; use SLDC's block total instead.
-      let genSrc = gen === null ? null : 'units';
+      let genSrc = gen === null ? null : units.some(u => u.src === 'unit') ? 'unit live' : 'units';
       if (units.some(u => u.mw === null) && r?.gen != null) { gen = r.gen; genSrc = 'SLDC'; }
       // Deviation only where both exist, so a missing SG line is never read as zero schedule.
       if (sg !== null && gen !== null) deviation = (deviation ?? 0) + gen - sg;

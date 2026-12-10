@@ -13,6 +13,7 @@ const W_PAGES = [
   ['outreg', 'Outage register', 'Trips, planned and reserve shutdowns, with hours', 'outages', 'view'],
   ['meritreg', 'Merit order (variable cost)', 'Fortnightly variable cost of each station', 'merit', 'view'],
   ['capacity', 'Installed capacity comparison', 'GSECL, Gujarat and India by source', 'stations', 'view'],
+  ['dataexp', 'Export data (Excel)', 'MW, MU, DC, SG, PAF / PLF, DSM, grid — any period, 15-minute to daily', 'generation', 'view'],
   ['pubcirc', 'Publish a circular', 'Upload the document and notify employees', 'circulars', 'edit'],
   ['pubnews', 'Post news', 'Headline, text and an optional photo', 'news', 'edit'],
   ['pubnote', 'Send a notice', 'To everyone, a station, a department or one employee', 'notifications', 'edit'],
@@ -25,7 +26,7 @@ const W_PAGES = [
 const W_UNIT_STATUS = ['In service', 'Under shutdown', 'Decommissioned'];
 /** Icon (connect.js CON_IC) and group of each tool. */
 const W_IC = {stations: ['plant', '#0f766e'], boilers: ['boiler', '#b45309'], pafafc: ['coin', '#15803d'], aohplan: ['cal', '#4f46e5'], efficiency: ['gauge', '#0369a1'],
-  outreg: ['list', '#be123c'], meritreg: ['chart', '#7c3aed'], capacity: ['pie', '#0891b2'], u8: ['live', '#dc2626'],
+  outreg: ['list', '#be123c'], meritreg: ['chart', '#7c3aed'], capacity: ['pie', '#0891b2'], dataexp: ['report', '#15803d'], u8: ['live', '#dc2626'],
   pubcirc: ['doc', 'var(--accent)'], pubnews: ['photo', 'var(--brand2)'], pubnote: ['send', '#2563eb'],
   admin: ['idcard', '#475569'], activity: ['pulse', '#0d9488'], devreq: ['check', '#16a34a'], mgmtrep: ['report', '#9333ea']};
 const W_GROUPS = [['Plant & performance', p => p[4] === 'view'], ['Publish', p => p[0].startsWith('pub')], ['Administration', p => p[4] === 'edit' && !p[0].startsWith('pub')]];
@@ -135,7 +136,7 @@ function wPeriod() {
 
 // page -> [key of W.data, service action, minutes the saved copy is used without asking again]
 const W_LOADS = {stations: ['stations', 'stations', 60], boilers: ['boilers', 'boilers', 60], efficiency: ['efficiency', 'efficiency', 360],
-  capacity: ['capacity', 'capacity', 360], aohplan: ['plan', 'unit_plan', 30], meritreg: ['merit', 'merit', 60], activity: ['activity', 'login_activity', 0], devreq: ['devreq', 'device_requests', 0]};
+  capacity: ['capacity', 'capacity', 60], aohplan: ['plan', 'unit_plan', 30], meritreg: ['merit', 'merit', 60], activity: ['activity', 'login_activity', 0], devreq: ['devreq', 'device_requests', 0]};
 
 async function wOpen(page, force = false) {
   W.page = page; W.form = null; W.error = ''; W.note = ''; W.open.clear();
@@ -296,7 +297,7 @@ function wAdmin() {
   const lk = Object.fromEntries((d.locked || []).map(x => [x.emp_no, x]));
   const q = (W.sel.aq || '').toLowerCase(), nBlocked = d.employees.filter(e => !e.active).length;
   const list = d.employees.filter(e => (!W.sel.ablk || !e.active) && (!q || `${e.emp_no} ${e.full_name} ${e.station} ${e.designation}`.toLowerCase().includes(q)));
-  return `<div class="note-src" style="text-align:center;margin:0 0 8px">${W.busy ? 'Checking the Google Sheet for changes…' : W.stamp && W.stamp.admin ? 'Up to date with the Google Sheet ' + wAgo(W.stamp.admin) : ''} · <a data-wact="admreload" style="color:var(--accent)">Refresh</a></div>
+  return `<div class="note-src" style="text-align:center;margin:0 0 8px">${W.busy ? `Checking ${conSrc('admin_employees')} for changes…` : W.stamp && W.stamp.admin ? `Up to date with ${conSrc('admin_employees')} ` + wAgo(W.stamp.admin) : ''} · <a data-wact="admreload" style="color:var(--accent)">Refresh</a></div>
     <input class="search" id="wAdminQ" type="search" placeholder="Search employee number or name…" value="${esc(W.sel.aq || '')}" autocomplete="off">
     <div style="margin-bottom:10px">${wBtn('Add an employee', 'editemp', '', true)} ${nBlocked ? wBtn(W.sel.ablk ? 'Show all' : `Blocked only (${nBlocked})`, 'ablk') : ''}</div>${wMsg()}${wLocked(d)}
     <div class="card" id="wAdminList"><h2>${fmt(list.length)} employees ${list.length > 60 ? conMore('showing first 60') : ''}</h2>${list.slice(0, 60).map(e => `<div class="srow" data-wact="editemp" data-warg="${esc(e.emp_no)}">
@@ -435,7 +436,9 @@ function wStartForm(kind, arg = '') {
   } else if (kind === 'editeff') {
     const [st, unit] = arg.split('|'), d = W.data.efficiency, now = new Date(), y = now.getMonth() >= 3 ? now.getFullYear() : now.getFullYear() - 1;
     const year = W.sel.eyear || `${y - 1}-${String(y % 100).padStart(2, '0')}`, row = d.rows.find(r => r.station === st && r.unit === unit && r.year === year);
-    f = {kind, title: `Efficiency · ${st} · ${unit}`, ctx: {station: st, unit}, fields: [{k: 'year', label: 'Financial year', value: year, hint: 'Like 2025-26. Figures already entered for that year are replaced.'}]
+    // the year is chosen from a list; changing it loads that year's figures (a blank box then clears nothing: the service keeps the old figure)
+    const fys = [...new Set(d.rows.filter(r => r.station === st && r.unit === unit).map(r => r.year).concat([year], Array.from({length: 16}, (_, i) => `${y - i}-${String((y - i + 1) % 100).padStart(2, '0')}`)))].sort().reverse();
+    f = {kind, title: `Efficiency · ${st} · ${unit}`, ctx: {station: st, unit}, fields: [{k: 'year', label: 'Financial year', type: 'select', options: fys, value: year, hint: 'Choose the year: its figures are filled in below. Saving replaces the figures you change.'}]
       .concat(d.metrics.map(m => ({k: 'm_' + m, label: m, type: 'number', value: row?.values[m]})))};
   } else if (kind === 'editout') {
     const meta = W.data.ometa, x = arg ? (W.data.olist?.items || []).find(o => String(o.id) === arg) || {} : {};
@@ -528,10 +531,10 @@ async function wSave() {
 function wTab() {
   if (W.form) return wBack('Back') + wFormHtml(W.form.title, W.form.fields, W.form.saveLabel) + (W.form.extra ? `<div class="card">${W.form.extra}</div>` : '');
   if (!W.page) return wMsg() + wMenu();
-  const body = {stations: wStations, boilers: wBoilers, efficiency: wEfficiency, outreg: W.data.opackOff ? wOutReg : oReg, meritreg: wMerit, capacity: wCapacity, admin: wAdmin, activity: wActivity, devreq: wDevReq, mgmtrep: wMgmtReport, aohplan: typeof wPlan === 'function' ? wPlan : null, pafafc: typeof wPafAfc === 'function' ? wPafAfc : null}[W.page];
+  const body = {dataexp: typeof wDataExp === 'function' ? wDataExp : null, stations: wStations, boilers: wBoilers, efficiency: wEfficiency, outreg: W.data.opackOff ? wOutReg : oReg, meritreg: wMerit, capacity: wCapacity, admin: wAdmin, activity: wActivity, devreq: wDevReq, mgmtrep: wMgmtReport, aohplan: typeof wPlan === 'function' ? wPlan : null, pafafc: typeof wPafAfc === 'function' ? wPafAfc : null}[W.page];
   const stamp = W_LOADS[W.page] && W.stamp && W.stamp[W_LOADS[W.page][0]];
   return wBack() + (W.page === 'admin' ? '' : wMsg())
-    + (stamp ? `<div class="note-src" style="text-align:center;margin:0 0 8px">${W.busy ? 'Reading the Google Sheet…' : 'Read from the Google Sheet ' + wAgo(stamp)} · <a data-tact="reload">Refresh</a></div>` : '')
+    + (stamp ? `<div class="note-src" style="text-align:center;margin:0 0 8px">${W.busy ? `Reading ${conSrc('outages')}…` : `Read from ${conSrc('outages')} ` + wAgo(stamp)} · <a data-tact="reload">Refresh</a></div>` : '')
     + (body ? body() : '');
 }
 
@@ -643,6 +646,7 @@ document.addEventListener('click', async e => {
 });
 
 document.addEventListener('change', async e => {
+  if (e.target.id === 'wf_year' && W.form?.kind === 'editeff') { W.sel.eyear = e.target.value; return wStartForm('editeff', W.form.ctx.station + '|' + W.form.ctx.unit); }
   const sel = e.target.dataset?.wsel;
   if (sel) {
     W.sel[sel] = e.target.value;

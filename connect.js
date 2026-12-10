@@ -61,6 +61,9 @@ let conSeq = 0;
 window.__connectDone = (id, ok, body, error) => { const p = conPending[id]; delete conPending[id]; if (p) p({ok, body, error}); };
 const conAsk = fn => new Promise(resolve => { const id = 'c' + (++conSeq); conPending[id] = resolve; fn(id); });
 
+/** "the GSECL server" / "the Google Sheet": where this action's last answer came from (the web version: Google). */
+const conSrc = (action = '') => { try { return window.Connect && typeof Connect.source === 'function' && Connect.source(action) === 'server' ? 'the GSECL server' : 'the Google Sheet'; } catch (e) { return 'the Google Sheet'; } };
+
 /** One service action: {ok, data, error}. */
 async function conCall(action, params = {}) {
   const r = await conAsk(id => Connect.call(id, action, JSON.stringify(params)));

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://www.iexindia.com https://api.open-meteo.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https://tile.openstreetmap.org https://server.arcgisonline.com; connect-src 'self' https://script.google.com https://script.googleusercontent.com https://www.iexindia.com https://api.open-meteo.com; worker-src 'self'; manifest-src 'self'; object-src 'none'; base-uri 'none'; form-action 'none'; frame-src 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>GSECL Connect</title>
@@ -854,6 +854,7 @@
   .pj-ason { display: flex; flex-wrap: wrap; gap: 4px 12px; font-size: 11px; color: var(--muted); margin: 8px 2px; } .pj-ason b { color: var(--ink); font-weight: 600; }
   .pj-3dbtn { width: 100%; display: flex; align-items: center; gap: 12px; text-align: left; padding: 12px 14px; margin: 0 0 10px; border: 1px solid var(--line); border-radius: 14px; background: var(--card); color: var(--ink); font: inherit; cursor: pointer; } .pj-3dbtn svg { width: 26px; height: 26px; color: var(--accent); flex: none; } .pj-3dbtn b, .pj-3dbtn small { display: block; } .pj-3dbtn small { color: var(--muted); font-size: 11.5px; }
   .p3 { position: fixed; inset: 0; z-index: 70; display: flex; flex-direction: column; background: #0b1220; color: #e8edf6; padding: env(safe-area-inset-top) 0 env(safe-area-inset-bottom); }
+  .p3-map { grid-template-columns: repeat(3, 1fr); } .p3-attr { position: absolute; left: 8px; bottom: 4px; font-size: 10px; color: #fff; opacity: .85; pointer-events: none; text-shadow: 0 1px 2px #000; }
   .p3 button { font: inherit; color: inherit; cursor: pointer; } .p3-top { display: flex; gap: 10px; align-items: center; padding: 8px 10px; } .p3-top div { flex: 1; min-width: 0; } .p3-top b, .p3-top small { display: block; } .p3-top small { font-size: 11.5px; opacity: .8; } .p3-x { width: 40px; height: 40px; border: 0; border-radius: 12px; background: #1b2638; }
   .p3-view { flex: 1; min-height: 0; position: relative; touch-action: none; overflow: hidden; } .p3-view canvas { display: block; } .p3-wait { position: absolute; inset: 0; display: grid; place-items: center; padding: 24px; text-align: center; opacity: .85; }
   .p3-side { position: absolute; right: 10px; top: 84px; display: grid; gap: 8px; } .p3-side button { width: 42px; height: 42px; border: 0; border-radius: 12px; background: rgba(27,38,56,.86); font-size: 20px; }
@@ -1326,6 +1327,8 @@
 <script type="text/x-app" data-src="leaflet.js"></script>
 <script type="text/x-app" data-src="coal.js"></script>
 <script type="text/x-app" data-src="coalmap.js"></script>
+<script type="text/x-app" data-src="xlsx.js"></script>
+<script type="text/x-app" data-src="dataexp.js"></script>
 <script type="text/x-app" data-src="work.js"></script>
 <script type="text/x-app" data-src="plan.js"></script>
 <script type="text/x-app" data-src="paf.js"></script>

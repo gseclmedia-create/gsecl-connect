@@ -554,7 +554,7 @@ function yRender() {
   } else {
     if (!tabs.some(t => t[0] === Y.tab)) Y.tab = tabs[0][0];
     h = `<div class="chips">${tabs.map(([k, l]) => `<button class="chip ${Y.tab === k ? 'on' : ''}" data-yact="tab" data-yarg="${k}">${l}</button>`).join('')}</div>`
-      + `<div class="note-src" style="text-align:center;margin:0 0 8px">${Y.busy ? 'Reading the Google Sheet…' : `Read from the Google Sheet ${typeof wAgo === 'function' ? wAgo(Y.stamp) : ''}`} · <a data-yact="reload">Refresh</a></div>`
+      + `<div class="note-src" style="text-align:center;margin:0 0 8px">${Y.busy ? `Reading ${conSrc('safety_data')}…` : `Read from ${conSrc('safety_data')} ${typeof wAgo === 'function' ? wAgo(Y.stamp) : ''}`} · <a data-yact="reload">Refresh</a></div>`
       + yMsg() + (Y.tab === 'dash' ? yTabDash() : Y.tab === 'obs' ? yTabObs() : Y.tab === 'inc' ? yTabInc() : yTabPtw());
   }
   box.innerHTML = h + '<div class="credit">Developed by <b>A D Bhatt</b>, EE, GSECL</div>';

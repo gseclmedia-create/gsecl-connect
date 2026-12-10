@@ -73,12 +73,20 @@ async function sldcApiLoad() {
   else SLDC_API.at = Date.now();   // not again for 5 minutes (the feed is used meanwhile)
 }
 
+/** WTPS Unit 8's own load from the unit's page (u8_mw on the service), at most once a minute: used before the feed / SLDC. */
+async function unitLiveLoad() {
+  if (typeof conCall !== 'function' || (typeof hasConnect === 'function' && !hasConnect()) || Date.now() - (unitLiveLoad.at || 0) < 55e3) return;
+  unitLiveLoad.at = Date.now();
+  const r = await conCall('u8_mw', {});
+  if (r.ok && r.data && r.data.mw !== null && r.data.at) UNIT_LIVE.wt8 = {mw: r.data.mw, at: Math.min(Date.now(), Date.parse(r.data.at + '+05:30'))};
+}
+
 async function load(what) {
   if (S.busy[what]) return;   // previous request for this source still running (short refresh interval)
   S.busy[what] = true;
   S.loading++; $('refreshBtn').classList.add('spin'); $('meBtn').classList.add('busy');
   try {
-    if (what === 'gsecl') { try { await sldcApiLoad(); } catch (e) { /* the feed's figures meanwhile */ } }
+    if (what === 'gsecl') { try { await Promise.all([sldcApiLoad(), unitLiveLoad()]); } catch (e) { /* the feed's figures meanwhile */ } }
     const fn = {gsecl: gseclLive, home: sldcHome, outages: sldcOutages, iex: iexPrices, merit: sldcMeritCheck}[what];
     const res = await fn();
     // A failed refresh keeps the last good data on screen and reports the error, instead of blanking the screen.
@@ -603,7 +611,7 @@ function renderStations() {
       html += `<div class="blk"><div class="blk-h">${esc(b.label)}<span>${b.dc ? Math.round((b.gen || 0) / b.dc * 100) + '% of DC' : ''}</span></div>
         <div class="blk-sub num">${b.cap ? `Capacity ${fmt(b.cap)} MW · ${Math.round(Math.max(b.gen || 0, 0) / b.cap * 100)}% loading` : ''}
           ${b.sgSrc ? `<span class="src-tag ${b.sgSrc === 'SLDC' ? '' : 'warn'}">SG: ${esc(b.sgSrc)}</span>` : ''}
-          ${b.genSrc === 'SLDC' ? '<span class="src-tag warn">Gen: SLDC total</span>' : ''}</div>
+          ${b.genSrc === 'SLDC' ? '<span class="src-tag warn">Gen: SLDC total</span>' : ''}${b.genSrc === 'unit live' ? '<span class="src-tag">Gen: unit live</span>' : ''}</div>
         ${b.noDc ? `<div class="blk-ref">${esc(b.noDc)}</div>` : ''}
         <div class="blk-ref num">${b.merit ? 'Variable cost ' + b.merit.map(m => `<b>₹${fmt(m.cost, 2)}</b>/kWh${m.note ? ' (' + esc(m.note) + ')' : ''} · merit #${m.rank}`).join('; ') + rateChange(b.key) : 'Variable cost: not in SLDC merit order'}</div>
         <div class="blk-ref num">${b.techMinNote ? esc(b.techMinNote) + ' — SLDC list'
@@ -1624,7 +1632,7 @@ function show(v) {
   if (v === 'coal') kShow();
   if (v === 'safety') ySafetyShow();
   if (v === 'projects' && typeof pjShow === 'function') pjShow();
-  if (v === 'connect') conShow();
+  if (v === 'connect' && typeof conShow === 'function') conShow();
   if (v === 'chat') chShow(); else if (typeof chTick === 'function') chTick();
   if (v === 'info') meRender();
   if (v === 'alerts') { renderAlertLog(); S.set.seen = Date.now(); saveSettings(); setTimeout(renderAlertBadge, 0); }
@@ -1730,6 +1738,42 @@ $('accPass').addEventListener('click', () => { if (hasNative('changePassword')) 
 
 /** What's new in each version (Profile › About): interface and feature changes users notice, the newest first. */
 const RELEASE_NOTES = [
+  ['3.34.2', '10 Dec 2026', ['Export data: station-wise and unit-wise hourly generation of a day in MWh, grouped Coal / Lignite / Gas / Hydro with station, fuel and GSECL totals and the day total.']],
+  ['3.34.1', '10 Dec 2026', ['Projects: contract value and paid amount as the portal shows them, both including tax (₹8,850 Cr contract), and overall progress as on the portal (actual of planned).']],
+  ['3.34.0', '9 Dec 2026', [
+    'Faster sign-in, Home, saves and admin pages: the app now asks the GSECL server directly (Google still answers chat, AI and uploads).',
+    'Efficiency entry: the year is chosen from a list of financial years, and the form reloads for the chosen year.',
+  ]],
+  ['3.33.0', '8 Dec 2026', [
+    'Each screen now says where its figures came from: the GSECL server or the Google Sheet.',
+  ]],
+  ['3.32.1', '8 Dec 2026', [
+    'Faster screens now really come from the GSECL server (the phone’s own background updates no longer hold it back).',
+  ]],
+  ['3.32.0', '8 Dec 2026', [
+    'Faster screens: circulars, news, stations, merit order, capacity, efficiency, outages overview, projects, DSM weeks, India data and coal stock can open from the GSECL server (Google answers whenever the server does not)',
+    'Super admin › GSECL server: the server’s health (database, app service, memory, disk, certificate, mirror), the switch for server reads, and the full dashboard',
+  ]],
+  ['3.31.0', '8 Dec 2026', [
+    'Connect › More › Export data: station and unit MW, DC and SG, MU, PAF / PLF, DSM and the Gujarat grid for any period, 15-minute, hourly or daily, as an Excel workbook or CSV (Akrimota not included)',
+  ]],
+  ['3.30.9', '7 Dec 2026', [
+    'Installed capacity: Gujarat from CEA’s new report layout (as on 31.10.2026); GSECL’s share of Gujarat compares wind, solar and other RE as one line, as CEA gives Gujarat; the figures refresh every hour',
+  ]],
+  ['3.30.8', '3 Dec 2026', [
+    'WTPS Unit 8 generation is taken first from the unit’s own live reading (load from the unit’s page, under 3 minutes old); the GSECL feed and SLDC only when it is not available. Marked “Gen: unit live”',
+  ]],
+  ['3.30.7', '3 Dec 2026', [
+    'The app reports its own version correctly again (3.30.2 to 3.30.6 called themselves 3.30.1 and kept offering the update)',
+  ]],
+  ['3.30.6', '3 Dec 2026', [
+    'Projects › Engineering: approved documents counted as on the portal (approved + Cat-02 approved with comments), with the full bifurcation: submitted → approved / with GSECL / Consultant / with BHEL, and to be submitted → due / not yet due',
+  ]],
+  ['3.30.5', '3 Dec 2026', [
+    'Projects › Engineering: documents with the complete breakup — total, submitted, approved, with GSECL / Consultant, with BHEL, due not submitted, not yet due — and the same by type, purpose, approval category and BHEL division, with waiting times and the PEDM registers',
+    'Projects › Finance: everything on the portal’s ledger — cash plan against actual, invoices by status and ageing, BBU-wise billing and payment, eUrja orders, finance checks, and the invoice and payment registers',
+    '3D model: the plant on a satellite or street map as on the portal (buildings placed in plant coordinates); the play button is always shown; no empty band at the top',
+  ]],
   ['3.30.4', '3 Dec 2026', [
     'Merit order: Dhuvaran Stage-I (CCPP I) is now read from SLDC’s list, with its four rates (high-seas and spot gas, running more or less than 10 hours)',
     'SLDC’s new merit-order file names are recognised; a list stored earlier is read again with the new rows',

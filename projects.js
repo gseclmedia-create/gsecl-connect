@@ -60,6 +60,22 @@ const PJ_QUEUE = {pending_approval: 'With GSECL / Consultant for approval', resu
 /** The portal's analytics of the chosen project (null until loaded / when the portal has not sent them). */
 const pjD = () => (PJ.parts.dash && PJ.parts.dash.dash) || null;
 const pjCr = (rupees, d = 0) => '₹' + fmt(pjN(rupees) / 1e7, d) + ' Cr';
+/** Money as the portal shows it: contract value and amount paid, both including tax (₹ Cr). */
+function pjMoney(D) {
+  D = D || pjD(); if (!D) return {};
+  const F = (D.kpi && D.kpi.finance) || {}, P = D.profile || {}, L = (D.ledger && D.ledger.totals) || {}, cf = (D.cashflow && D.cashflow.totals) || {};
+  const crOf = t => { const m = String(t || '').replace(/,/g, '').match(/([\d.]+)\s*Cr/i); return m ? +m[1] : 0; };
+  const con = crOf(F.contract) || pjN(P.cost_incl_tax) / 1e7 || null, paid = crOf(F.paid) || pjN(L.paid) / 1e7 || pjN(cf.paid) || null;
+  const upto = (String(F.line || '').match(/up to ([A-Za-z]{3}[- ]\d{2,4})/i) || [])[1] || '';
+  return {con, paid, pct: con && paid ? paid / con * 100 : null, upto};
+}
+/** Overall progress as the portal shows it: actual (GSECL weightage) of the planned figure on the portal's dashboard. */
+function pjProg(D) {
+  const p = (D.kpi && D.kpi.progress) || {}, K = D.kpis || {}, R = D.report || {}, W = D.weightage || {};
+  const act = p.actual ?? W.overall ?? (R.overall_actual_pct !== undefined && R.overall_actual_pct !== null ? +R.overall_actual_pct : null);
+  const plan = K.planned && K.planned.overall !== undefined && K.planned.overall !== null ? +K.planned.overall : (p.plan ?? W.plan ?? (R.overall_plan_pct != null ? +R.overall_plan_pct : null));
+  return {act: act === null || act === undefined ? null : +act, plan};
+}
 const pjSigned = (v, d = 1) => (v > 0 ? '+' : v < 0 ? '−' : '') + fmt(Math.abs(v), d);
 
 // ---------------------------------------------------------------- loading
@@ -160,33 +176,31 @@ function pjMgmt() {
     return pjCard('Project analytics', conEmpty('The projects portal has not sent its analytics for this project yet. They come on the portal\'s next run after its update.'));
   }
   const P = D.profile || {}, K = D.kpis || {}, R = D.report || null, pl = K.planned || {};
-  const rp = R && R.overall_plan_pct !== null ? +R.overall_plan_pct : null, ra = R && R.overall_actual_pct !== null ? +R.overall_actual_pct : null;
+  const PG = pjProg(D), rp = PG.plan, ra = PG.act, MO = pjMoney(D);
   const gap = rp !== null && ra !== null ? ra - rp : null, spi = rp ? ra / rp : null;
   const tone = gap !== null && gap >= 0 ? 'ok' : '', ex = pjExpected(D), el = pjElapsed(P.zero_date, P.scheduled_cod) || {};
   const status = gap === null ? ['Status not reported', '#64748b'] : gap >= 0 ? ['On schedule', '#15803d'] : ['Behind plan', '#64748b'];
-  const contract = pjN(P.contract_value), exp = R && R.expenditure_cr !== null ? +R.expenditure_cr : null;
+  const contract = MO.con ? MO.con * 1e7 : 0, exp = MO.paid;
   const mdl = K.mdl || {}, em = D.eng_measured, mp = K.manpower || {}, hse = K.hse || {}, hin = K.hindrance || {};
   // hero
   let h = `<div class="pj-exec"><div class="pj-eh"><div><span class="pj-tag">${esc(P.short_name || 'Project')}</span><h3>${esc(P.full_title || pjProject()?.project || '')}</h3>
       <div class="pj-sub">${esc([P.location, P.technology].filter(Boolean).join(' · '))}</div></div>
       <small class="pj-plain">${status[0]}</small></div>
     <div class="pj-meta"><div><span>EPC</span><b>${esc(String(P.epc_contractor || '—').replace(/\s*[–—-]\s*EPC$/, ''))}</b></div><div><span>Owner's engineer</span><b>${esc(String(P.owner_engineer || '—').replace(/\s*(Pvt\.?\s*)?Ltd\.?$/i, ''))}</b></div>
-      <div><span>Contract value</span><b class="num">${contract ? pjCr(contract) : '—'}</b></div><div><span>With taxes</span><b class="num">${P.cost_incl_tax ? pjCr(P.cost_incl_tax) : '—'}</b></div></div>
+      <div><span>Contract value (incl. tax)</span><b class="num">${contract ? pjCr(contract, 2) : '—'}</b></div><div><span>Paid (incl. tax)</span><b class="num">${exp ? '₹' + fmt(exp, 2) + ' Cr' : '—'}</b></div></div>
     ${pjTimeline(P, K)}
     ${ex ? `<div class="pj-expect" data-pjgo="prog"><span>Expected completion <em>calculated</em></span><b>${conDate(ex.date)}</b><small>${pjLeftTxt(ex.date)} · ${esc(ex.how)} · plan ${conDate(ex.plan)}</small></div>` : ''}</div>
     <div class="pj-ason">${pjAsOn(D).map(x => `<span>${esc(x[0])} <b>${conDate(String(x[1]).slice(0, 10))}</b></span>`).join('')}</div>
     <button class="pj-3dbtn" data-pjact="model3d">${pjIc('model')}<span><b>3D model</b><small>real position of the plant, building by building</small></span></button>`;
   // headline figures
   h += vzKpis([
-    {k: 'Overall progress', v: ra !== null ? fmt(ra, 2) + '%' : '—', sub: rp !== null ? 'plan ' + fmt(rp, 2) + '% · BHEL report' : 'no status report yet', tone},
+    {k: 'Overall progress', v: ra !== null ? fmt(ra, 2) + '%' : '—', sub: rp !== null ? 'of ' + fmt(rp, 2) + '% planned · portal' : '', tone, act: 'data-pjgo="prog"'},
     {k: 'Progress gap', v: gap !== null ? pjSigned(gap, 2) + ' pts' : '—', sub: spi ? 'SPI ' + fmt(spi, 2) + ' (actual ÷ plan)' : '', tone},
     {k: 'Planned today', v: fmt(pl.overall, 1) + '%', sub: 'portal S-curve (L2 schedule)'},
-    ...(D.weightage ? [{k: 'Weighted progress', v: fmt(D.weightage.overall, 2) + '%', sub: D.weightage.plan !== null ? 'plan ' + fmt(D.weightage.plan, 2) + '% · portal weightage' : 'portal weightage',
-      act: 'data-pjgo="prog"'},
-      {k: 'Expected completion', ...pjFinishKpi(D)}] : []),
+    ...(D.weightage ? [{k: 'Expected completion', ...pjFinishKpi(D)}] : []),
     {k: 'Time elapsed', v: fmt(el.pct, 1) + '%', sub: fmt(el.months, 1) + ' of ' + fmt(el.total) + ' months, today'},
     {k: 'Engineering', v: em ? fmt(em.pct, 1) + '%' : '—', sub: em ? fmt(em.submitted) + ' submitted · ' + fmt(em.approved) + ' approved of ' + fmt(em.total) : 'measured from documents', act: 'data-pjgo="engg"'},
-    {k: 'Expenditure', v: exp !== null ? '₹' + fmt(exp, 2) + ' Cr' : '—', sub: exp !== null && contract ? fmt(exp * 1e7 / contract * 100, 1) + '% of contract' : '', act: 'data-pjgo="fin"'},
+    {k: 'Paid (incl. tax)', v: exp ? '₹' + fmt(exp, 2) + ' Cr' : '—', sub: MO.pct ? '≈' + fmt(MO.pct, 2) + '% of ₹' + fmt(MO.con, 0) + ' Cr' + (MO.upto ? ' · up to ' + MO.upto : '') : '', act: 'data-pjgo="fin"'},
     {k: 'Milestones', v: fmt(K.ms_achieved) + ' / ' + fmt(K.ms_total), sub: pjN(K.ms_due) ? fmt(K.ms_due) + ' overdue' : 'achieved', tone: pjN(K.ms_due) ? 'warn' : 'ok', act: 'data-pjgo="ms"'},
     {k: 'Hindrances', v: fmt(pjN(hin.open_n)), sub: pjN(hin.open_n) ? 'open' + (pjOldest(D) ? ' · oldest ' + fmt(pjOldest(D)) + ' d' : '') : 'none open', tone: pjN(hin.open_n) ? 'bad' : 'ok', act: 'data-pjgo="risk"'},
   ], 2);
@@ -215,7 +229,7 @@ function pjMgmt() {
   if (rows.length > 1) {
     const ti = rows.findIndex(r => String(r.date).slice(0, 7) === new Date().toISOString().slice(0, 7)), paidPts = rows.map((r, i) => (ti < 0 || i <= ti ? +r.paid : null));
     h += pjCard('Financial progress', vzKpis([{k: 'Awarded', v: '₹' + fmt(ct.awarded, 0) + ' Cr', sub: 'packages'}, {k: 'Planned to date', v: '₹' + fmt(ct.planned_now, 0) + ' Cr', sub: 'cash-flow plan'},
-      {k: 'Paid to date', v: '₹' + fmt(ct.paid, 0) + ' Cr', sub: ct.planned_now ? fmt(ct.paid / ct.planned_now * 100, 0) + '% of planned' : '', tone: ct.planned_now && ct.paid < ct.planned_now * .9 ? 'warn' : 'ok'}], 3)
+      {k: 'Paid to date (incl. tax)', v: '₹' + fmt(ct.paid, 0) + ' Cr', sub: ct.planned_now ? fmt(ct.paid / ct.planned_now * 100, 0) + '% of planned' : '', tone: ct.planned_now && ct.paid < ct.planned_now * .9 ? 'warn' : 'ok'}], 3)
       + vzLine([{k: 'Planned (cumulative)', c: '#1d4ed8', pts: rows.map(r => +r.planned)}, {k: 'Paid (cumulative)', c: '#15803d', pts: paidPts, w: 2.6}], rows.map(r => r.label), {unit: '', dec: 0, today: ti, aria: 'Financial S-curve, ₹ crore'}), conMore('₹ Cr'));
   }
   const pb = R ? (R.price_breakup || []).filter(x => !/total/i.test(x[0])) : [];
@@ -272,7 +286,8 @@ function pjPhotoOpen(n) {
 function pjPedm(D) {
   const pm = D && D.pedm;
   if (!pm) return '';
-  const B = pm.buckets || {}, C = {'Approved': '#15803d', 'With GSECL': '#d97706', 'Resubmission due (BHEL)': '#7c3aed', 'Overdue, not submitted': '#be123c', 'Not yet due': '#cbd5e1'}, A = pm.action || {};
+  const B = {...(pm.buckets || {})}, dm = pjN(pm.deemed); if (dm && B['Resubmission due (BHEL)'] >= dm) { B['Approved'] = pjN(B['Approved']) + dm; B['Resubmission due (BHEL)'] -= dm; }   // Cat-02 is approved, as on the portal
+  const C = {'Approved': '#15803d', 'With GSECL': '#d97706', 'Resubmission due (BHEL)': '#7c3aed', 'Overdue, not submitted': '#be123c', 'Not yet due': '#cbd5e1'}, A = pm.action || {};
   let h = `<div class="card"><h2>BHEL PEDM — document position ${conMore(pm.fetched ? 'read ' + conDate(pm.fetched, true) : '')}</h2><div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
       ${vzRing(pm.sub_pct_due || 0, {label: 'Submitted on time', sub: fmt(pm.due_sub) + ' of ' + fmt(pm.due) + ' due', tone: pjN(pm.sub_pct_due) >= 80 ? 'ok' : pjN(pm.sub_pct_due) >= 60 ? 'warn' : 'bad', size: 100, dec: 1})}
       <div style="flex:1;min-width:170px">${vzDonut(Object.keys(B).map(k => ({k: /^With GSECL/.test(k) ? 'With GSECL / Consultant' : k, n: B[k], c: C[/^With GSECL/.test(k) ? 'With GSECL' : k]})), {label: 'documents', size: 100, stroke: 14})}</div></div></div>`;
@@ -466,11 +481,12 @@ function pjTabSafety() {
 function pjLedger(D) {
   const L = D && D.ledger;
   if (!L) return '';
-  const T = L.totals || {}, cr = v => '₹' + fmt(pjN(v) / 1e7, 0) + ' Cr';
-  let h = pjCard('Finance ledger', vzKpis([{k: 'Contract', v: cr(T.contract), sub: 'awarded ' + cr(T.awarded)}, {k: 'Paid (gross)', v: cr(T.paid), sub: fmt(pjN(T.contract) ? pjN(T.paid) / pjN(T.contract) * 100 : 0, 1) + '% of contract', tone: 'ok'},
+  const T = L.totals || {}, cr = v => '₹' + fmt(pjN(v) / 1e7, 0) + ' Cr', MO = pjMoney(D);
+  let h = pjCard('Finance ledger', vzKpis([{k: 'Contract value (incl. tax)', v: MO.con ? '₹' + fmt(MO.con, 2) + ' Cr' : cr(T.contract)}, {k: 'Paid (incl. tax)', v: MO.paid ? '₹' + fmt(MO.paid, 2) + ' Cr' : cr(T.paid), sub: MO.pct ? '≈' + fmt(MO.pct, 2) + '% of contract' + (MO.upto ? ' · up to ' + MO.upto : '') : '', tone: 'ok'},
     {k: 'Invoiced', v: cr(T.invoiced), sub: fmt(T.inv_n) + ' invoices · certified ' + cr(T.certified)}, {k: 'Advance outstanding', v: cr(T.advance_outstanding), sub: 'paid ' + cr(T.advance_paid) + ' · recovered ' + cr(T.advance_recovered), tone: 'warn'},
     {k: 'Retention held', v: cr(T.retention)}, {k: 'Awaiting', v: cr(pjN(T.pending_cert) + pjN(T.pending_pay)), sub: 'certification ' + cr(T.pending_cert) + ' · payment ' + cr(T.pending_pay)}], 2), conMore('portal ledger'));
   const M = L.monthly || {};
+  h += pjLedgerMore(L);
   if ((M.labels || []).length > 1) h += pjCard('Invoiced and paid by month', vzLine([{k: 'Paid (cumulative)', c: '#15803d', pts: M.cum_paid, w: 2.6}, {k: 'Paid in month', c: '#0891b2', pts: M.paid, dots: 1, w: 0}, {k: 'Invoiced in month', c: '#d97706', pts: M.invoiced, dots: 1, w: 0}], M.labels, {dec: 0}), conMore('₹ Cr'));
   const U = (L.units || []).slice().sort((a, b) => pjN(b.value) - pjN(a.value));
   if (U.length) h += pjCard('By BHEL unit', vzBars(U.map(u => ({k: u.label, v: pjN(u.pct_paid), label: '₹' + fmt(pjN(u.paid) / 1e7, 0) + ' / ' + fmt(pjN(u.value) / 1e7, 0) + ' Cr', c: pjN(u.pct_paid) >= 50 ? '#15803d' : '#0891b2',
@@ -568,12 +584,13 @@ function pjTabFin() {
   const f = PJ.parts.fin, p = pjProject();
   if (!f) return pjWait('fin');
   const awarded = (f.packages || []).reduce((t, x) => t + pjN(x.awarded_cr), 0);
-  let h = vzKpis([{k: 'Paid to EPC', v: '₹' + fmt(f.paid_cr, 1) + ' Cr', sub: p && p.sanctioned_cr ? fmt(f.paid_cr / pjN(p.sanctioned_cr) * 100, 1) + '% of sanction' : ''},
-    {k: 'Sanctioned', v: p ? '₹' + pjNum(p.sanctioned_cr, 0) + ' Cr' : '—'}, {k: 'Packages', v: fmt((f.packages || []).length), sub: '₹' + fmt(awarded, 0) + ' Cr awarded'},
+  const MO = pjMoney();
+  let h = vzKpis([MO.con ? {k: 'Contract value (incl. tax)', v: '₹' + fmt(MO.con, 2) + ' Cr', sub: 'portal'} : {k: 'Sanctioned', v: p ? '₹' + pjNum(p.sanctioned_cr, 0) + ' Cr' : '—'},
+    MO.paid ? {k: 'Paid (incl. tax)', v: '₹' + fmt(MO.paid, 2) + ' Cr', sub: (MO.pct ? '≈' + fmt(MO.pct, 2) + '% of contract' : '') + (MO.upto ? ' · up to ' + MO.upto : '')} : {k: 'Paid to EPC', v: '₹' + fmt(f.paid_cr, 1) + ' Cr', sub: p && p.sanctioned_cr ? fmt(f.paid_cr / pjN(p.sanctioned_cr) * 100, 1) + '% of sanction' : ''}, {k: 'Packages', v: fmt((f.packages || []).length), sub: '₹' + fmt(awarded, 0) + ' Cr awarded'},
     {k: 'BBU (incl. GST)', v: '₹' + fmt(f.bbu_total, 0) + ' Cr', sub: 'bill of quantities'}], 2);
   if ((f.paid_curve || []).length > 1) h += pjCard('Payments, cumulative', vzLine([{k: 'Cumulative ₹ Cr', c: '#15803d', pts: f.paid_curve.map(x => x.cum)}], f.paid_curve.map(x => x.m.slice(2).replace('-', '/')), {legend: false, dec: 0}));
   else if ((f.paid_curve || []).length) h += pjCard('Payments by month', vzCols(f.paid_curve.map(x => ({k: x.m.slice(2).replace('-', '/'), v: x.cr})), {dec: 1}));
-  if ((f.by_type || []).length) h += pjCard('Payments by type', vzDonut(f.by_type.map(x => ({k: x.k, n: Math.round(x.n * 100) / 100})), {label: '₹ Cr', center: fmt(f.paid_cr, 0)}));
+  if ((f.by_type || []).length) h += pjCard('Payments by type', vzDonut(f.by_type.map(x => ({k: x.k, n: Math.round(x.n * 100) / 100})), {label: '₹ Cr', center: Math.round(pjN(f.paid_cr))}));
   if ((f.cash_plan || []).length) h += pjCard('Cash plan by financial year', vzStack(f.cash_plan.map(x => ({k: x.financial_year, parts: [Math.min(pjN(x.actual_cr), pjN(x.indicative_cr)), Math.max(0, pjN(x.indicative_cr) - pjN(x.actual_cr))], label: '₹' + fmt(pjN(x.actual_cr), 0) + ' / ' + fmt(pjN(x.indicative_cr), 0)})),
     [{k: 'Spent', c: '#15803d'}, {k: 'Still to spend (plan)', c: '#cbd5e1'}]), conMore('₹ Cr'));
   if ((f.packages || []).length) h += pjCard('Packages', vzBars(f.packages.map(x => ({k: x.package || x.code, v: pjN(x.progress_pct), note: esc(['₹' + fmt(pjN(x.awarded_cr), 1) + ' Cr', x.status, x.planned_end && 'end ' + conDate(String(x.planned_end).slice(0, 10))].filter(Boolean).join(' · '))})), {max: 100, unit: '%'}));
@@ -649,7 +666,7 @@ function pjTabUp() {
 function pjEngView() {
   const D = pjD();
   switch (PJ.tab) {
-    case 'engg': return pjPedm(D) + (PJ.parts.engg ? pjTabEngg() : pjWait('engg'));
+    case 'engg': return pjDocs(D) + pjPedm(D) + (PJ.parts.engg ? pjTabEngg() : pjWait('engg'));
     case 'prog': return pjTabProg();
     case 'model': return pjTabModel();
     case 'orders': return pjTabOrders();
@@ -685,7 +702,7 @@ function pjRender() {
       + (busy ? '<div class="sync-bar" role="progressbar" aria-label="Updating"></div>' : '')
       + (PJ.view === 'engg' && PJ.tab === 'up' ? '' : pjMsg())
       + (PJ.view === 'mgmt' ? pjMgmt() : PJ.view === 'mdcc' ? pjMdccView() : pjEngView())
-      + `<div class="note-src" style="text-align:center;margin:8px 0 0">From the projects portal via the Google Sheet${PJ.data.refreshed_at ? ' (portal run ' + conDate(String(PJ.data.refreshed_at).replace('T', ' '), true) + ')' : ''} · read ${typeof wAgo === 'function' ? wAgo(PJ.stamp) : ''} · <a data-pjact="reload">Refresh</a></div>`;
+      + `<div class="note-src" style="text-align:center;margin:8px 0 0">From the projects portal via ${conSrc('pnp_data')}${PJ.data.refreshed_at ? ' (portal run ' + conDate(String(PJ.data.refreshed_at).replace('T', ' '), true) + ')' : ''} · read ${typeof wAgo === 'function' ? wAgo(PJ.stamp) : ''} · <a data-pjact="reload">Refresh</a></div>`;
   }
   const y = window.scrollY;
   box.innerHTML = h + '<div class="credit">Developed by <b>A D Bhatt</b>, EE, GSECL</div>';
@@ -786,12 +803,14 @@ function pj3dScript() {
 async function pj3dOpen() {
   if (P3.box) return;
   const b = P3.box = document.createElement('div'); b.className = 'p3';
+  if (!window.GSECL_WEB) b.style.padding = '0';      // the Android app already keeps the status and navigation bars clear (no second gap at the top)
   b.innerHTML = `<div class="p3-top"><button class="p3-x" data-p3="close" aria-label="Close">✕</button><div><b>3D model · ${esc((pjD() && pjD().profile && pjD().profile.short_name) || '')}</b><small id="p3When">Reading the model…</small></div><button class="p3-x" data-p3="list" aria-label="Buildings">☰</button></div>
     <div class="p3-view" id="p3View"><div class="p3-wait">Building the model…</div></div>
     <div class="p3-side"><button data-p3="in" aria-label="Zoom in">+</button><button data-p3="out" aria-label="Zoom out">−</button><button data-p3="home" aria-label="Whole plant">⌂</button></div>
     <div class="p3-sheet" id="p3Sheet" hidden></div>
     <div class="p3-bar"><div class="p3-seg"><button class="on" data-p3="mode" data-v="today">Today</button><button data-p3="mode" data-v="plan">Plan on date</button><button data-p3="mode" data-v="complete">Completed</button></div>
-      <div class="p3-date" id="p3Date" hidden><button data-p3="play" id="p3Play">▶</button><input type="range" id="p3Range" aria-label="Date"><span id="p3Lbl"></span></div>
+      <div class="p3-date" id="p3Date"><button data-p3="play" id="p3Play" aria-label="Play the plan through time">▶</button><input type="range" id="p3Range" aria-label="Date"><span id="p3Lbl"></span></div>
+      <div class="p3-seg p3-map" id="p3Map" hidden><button data-p3="bg" data-v="">No map</button><button data-p3="bg" data-v="street">Map</button><button data-p3="bg" data-v="satellite">Satellite</button></div>
       <div class="p3-tog"><label><input type="checkbox" data-p3t="labels" checked> Names</label><label><input type="checkbox" data-p3t="plan" checked> Planned outline</label><label><input type="checkbox" data-p3t="cycles" checked> Flows</label></div></div>`;
   document.body.appendChild(b);
   b.addEventListener('click', pj3dClick); b.addEventListener('input', pj3dInput);
@@ -805,6 +824,8 @@ async function pj3dOpen() {
     P3.api = window.Model3D.open($('p3View'), M, {dark: document.documentElement.dataset.theme === 'dark', onSelect: pj3dInfo, onState: () => {}});
     const t0 = pjDayNo(M.zero) || pjDayNo(pjToday()) - 365, t1 = (pjDayNo(M.cod) || pjDayNo(pjToday()) + 1095) + 90, r = $('p3Range'); r.min = t0; r.max = t1; r.value = pjDayNo(pjToday());
     pj3dWhen('today');
+    // the map under the plant, as on the portal (the choice is remembered on this phone)
+    if (P3.api.hasMap && P3.api.hasMap()) { $('p3Map').hidden = false; let k = 'satellite'; try { const v = localStorage.getItem('pj3dBg'); if (v !== null) k = v; } catch (e) { /* default */ } pj3dBg(k); }
   } catch (e) { const v = $('p3View'); if (v) v.innerHTML = `<div class="p3-wait">${esc(e.message)}</div>`; if ($('p3When')) $('p3When').textContent = 'Not available'; }
 }
 function pj3dClose() { clearInterval(P3.play); P3.play = 0; if (P3.api) P3.api.close(); P3.api = null; if (P3.box) P3.box.remove(); P3.box = null; }
@@ -812,8 +833,16 @@ const pj3dIso = n => new Date(n * 864e5).toISOString().slice(0, 10);
 function pj3dWhen(m) {
   const M = P3.data || {}, w = $('p3When'); if (!w) return;
   w.textContent = m === 'today' ? 'Actual position as on ' + conDate(M.as_of) : m === 'complete' ? 'The plant when completed' : 'As planned on ' + conDate(pj3dIso(+$('p3Range').value));
-  $('p3Date').hidden = m !== 'plan'; $('p3Lbl').textContent = conDate(pj3dIso(+$('p3Range').value)); P3.mode = m;
+  $('p3Lbl').textContent = conDate(pj3dIso(+$('p3Range').value)); P3.mode = m;
   document.querySelectorAll('.p3-seg button').forEach(x => x.classList.toggle('on', x.dataset.v === m));
+}
+/** Map under the 3D model: '' (none), 'street' or 'satellite'; the source is credited on screen as its terms ask. */
+function pj3dBg(k) {
+  if (!P3.api || !P3.api.bg) return;
+  const got = P3.api.bg(k); try { localStorage.setItem('pj3dBg', got); } catch (e) { /* not kept */ }
+  document.querySelectorAll('#p3Map button').forEach(x => x.classList.toggle('on', x.dataset.v === got));
+  let a = $('p3Attr'); if (!a && $('p3View')) { a = document.createElement('div'); a.className = 'p3-attr'; a.id = 'p3Attr'; $('p3View').appendChild(a); }
+  if (a) a.textContent = P3.api.attribution();
 }
 function pj3dPlan() { P3.api.date(+$('p3Range').value * 864e5 - 5.5 * 36e5); pj3dWhen('plan'); }
 function pj3dClick(e) {
@@ -824,8 +853,9 @@ function pj3dClick(e) {
   if (!P3.api) return;
   if (k === 'in') P3.api.zoom(1 / 1.35); else if (k === 'out') P3.api.zoom(1.35); else if (k === 'home') { pj3dInfo(null); P3.api.home(); }
   else if (k === 'mode') { pj3dInfo(null); clearInterval(P3.play); P3.play = 0; $('p3Play').textContent = '▶'; if (el.dataset.v === 'plan') pj3dPlan(); else { P3.api.mode(el.dataset.v); pj3dWhen(el.dataset.v); } }
-  else if (k === 'play') { const r = $('p3Range'); if (P3.play) { clearInterval(P3.play); P3.play = 0; el.textContent = '▶'; return; } if (+r.value >= +r.max) r.value = r.min; el.textContent = '❚❚';
+  else if (k === 'play') { const r = $('p3Range'); if (P3.mode !== 'plan') pj3dPlan(); if (P3.play) { clearInterval(P3.play); P3.play = 0; el.textContent = '▶'; return; } if (+r.value >= +r.max) r.value = r.min; el.textContent = '❚❚';
     P3.play = setInterval(() => { r.value = Math.min(+r.max, +r.value + 14); pj3dPlan(); if (+r.value >= +r.max) { clearInterval(P3.play); P3.play = 0; el.textContent = '▶'; } }, 150); }
+  else if (k === 'bg') pj3dBg(el.dataset.v);
   else if (k === 'list') pj3dList(); else if (k === 'go') { P3.api.focus(el.dataset.v); } else if (k === 'shut') pj3dInfo(null);
 }
 function pj3dInput(e) { if (!P3.api) return; if (e.target.id === 'p3Range') pj3dPlan(); else if (e.target.dataset.p3t) P3.api[e.target.dataset.p3t](e.target.checked); }
@@ -858,4 +888,102 @@ function pjKpiCard(D) {
       + `<div class="note-src">PEDM as on ${esc(E.as_of || '')}${E.gs_30 ? ' · ' + fmt(E.gs_30) + ' with GSECL / Consultant over 30 days' : ''}${E.overdue ? ' · ' + fmt(E.overdue) + ' past schedule with BHEL' : ''}</div>`, `<span class="more" data-pjgo="engg">Engineering ›</span>`) : '')
     + (M ? pjCard('Despatch clearance (MDCC)', vzKpis([{k: 'Items fully cleared', v: fmt(M.full) + ' / ' + fmt(M.items), sub: fmt(M.partly) + ' partly'}, {k: 'Tonnage cleared', v: M.t_total ? fmt(M.t_app / M.t_total * 100, 1) + '%' : '—', sub: fmt(M.t_app) + ' of ' + fmt(M.t_total) + ' MT'}, {k: 'Requests open', v: fmt(M.open), sub: M.tat ? 'cleared in ' + fmt(M.tat, 0) + ' days on average' : ''}], 3), `<span class="more" data-pjgo="mdcc">MDCC ›</span>`) : '')
     + ((k.strip || []).length ? pjCard('Attention points', `<ul class="pj-ul">${k.strip.map(t => `<li>${esc(String(t).replace(/^▸\s*/, ''))}</li>`).join('')}</ul>`) : '');
+}
+
+// ---------------------------------------------------------------- documents: the complete breakup (BHEL PEDM through the portal)
+
+const PJ_DOC = [['approved', 'Approved', '#15803d'], ['gsecl', 'With GSECL / Consultant', '#d97706'], ['bhel', 'With BHEL (resubmission)', '#7c3aed'],
+  ['overdue', 'Due, not submitted', '#be123c'], ['notdue', 'Not yet due', '#94a3b8'], ['other', 'No status', '#64748b']];
+const PJ_DOC_SHORT = {approved: 'Approved', gsecl: 'GSECL / Cons.', bhel: 'BHEL', overdue: 'Due, not sub.', notdue: 'Not due', other: 'No status'};
+/** Every document status with its count and share, then the same split by type, purpose, approval category and BHEL division. */
+function pjDocs(D) {
+  const d = D && D.docs;
+  if (!d) return '';
+  // Approved counts Cat-02 (approved with comments, BHEL to resubmit) as approved, as the portal does; data from before that is put right here
+  const C = {...(d.counts || {})}, dm = pjN(d.deemed_cat2);
+  if (d.cat2_basis !== 'approved' && dm) { C.approved = pjN(C.approved) + dm; C.bhel = Math.max(0, pjN(C.bhel) - dm); }
+  const T = pjN(d.total) || 1, pc = n => fmt(pjN(n) / T * 100, 2) + '%', sub = pjN(C.approved) + pjN(C.gsecl) + pjN(C.bhel), toSub = pjN(C.overdue) + pjN(C.notdue) + pjN(C.other), apP = pjN(C.approved) - dm;
+  const row = (label, n, c, note, lvl) => `<tr${lvl === 0 ? ' style="font-weight:700;background:var(--soft)"' : lvl === 1 ? ' style="font-weight:700"' : ''}><td style="text-align:left;padding-left:${lvl === 2 ? 26 : lvl === 3 ? 44 : 8}px">${c ? `<i style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${c};margin-right:6px"></i>` : ''}${label}${note ? `<small style="display:block;font-weight:400" class="muted">${note}</small>` : ''}</td><td>${fmt(pjN(n))}</td><td>${pc(n)}</td></tr>`;
+  let h = vzKpis([{k: 'Total documents', v: fmt(d.total), sub: 'BHEL master document list'}, {k: 'Submitted by BHEL', v: fmt(sub), sub: pc(sub) + ' of total'},
+    {k: 'Approved', v: fmt(C.approved), sub: pc(C.approved) + (dm ? ' · incl. ' + fmt(dm) + ' Cat-02' : ''), tone: 'ok'}, {k: 'With GSECL / Consultant', v: fmt(C.gsecl), sub: pc(C.gsecl) + ' · under review', tone: 'warn'},
+    {k: 'With BHEL', v: fmt(C.bhel), sub: pc(C.bhel) + ' · resubmission pending'}, {k: 'To be submitted by BHEL', v: fmt(toSub), sub: pc(toSub) + ' · ' + fmt(C.overdue) + ' already due', tone: 'bad'}], 2);
+  h += pjCard('Document status at a glance', `<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">
+      ${vzRing(sub / T * 100, {label: 'Submitted', sub: fmt(sub) + ' of ' + fmt(d.total), tone: 'warn', size: 104, dec: 1})}
+      ${vzRing(pjN(C.approved) / T * 100, {label: 'Approved', sub: fmt(C.approved) + ' incl. Cat-02', tone: 'ok', size: 104, dec: 1})}
+      <div style="flex:1;min-width:190px">${vzDonut(PJ_DOC.filter(([k]) => pjN(C[k])).map(([k, l, c]) => ({k: l, n: pjN(C[k]), c})), {label: 'documents', center: pjN(d.total), size: 110, stroke: 16})}</div></div>
+    <div class="note-src" style="margin-top:8px">${['approved', 'gsecl', 'bhel'].map(k => fmt(pjN(C[k]) / T * 100, 2) + '% ' + {approved: 'Approved', gsecl: 'Under review (GSECL / Consultant)', bhel: 'Resubmission pending (BHEL)'}[k]).join(' · ')} · ${fmt(toSub / T * 100, 2)}% To be submitted by BHEL</div>`);
+  h += pjCard('Submitted and approved', vzStack([{k: 'Total documents', parts: [pjN(C.approved), pjN(C.gsecl), pjN(C.bhel), pjN(C.overdue), pjN(C.notdue), pjN(C.other)], label: fmt(d.total)},
+      {k: 'Submitted by BHEL', parts: [pjN(C.approved), pjN(C.gsecl), pjN(C.bhel), 0, 0, 0], label: fmt(sub)}, {k: 'Approved (incl. Cat-02)', parts: [pjN(C.approved), 0, 0, 0, 0, 0], label: fmt(C.approved)},
+      {k: 'To be submitted by BHEL', parts: [0, 0, 0, pjN(C.overdue), pjN(C.notdue), pjN(C.other)], label: fmt(toSub)}], PJ_DOC.map(([k, l, c]) => ({k: l, c}))) +
+    (dm ? vzBars([{k: 'Approved in PEDM', v: apP, c: '#15803d', label: fmt(apP)}, {k: 'Cat-02 — approved with comments', v: dm, c: '#0f766e', label: fmt(dm)}], {max: pjN(C.approved)}) : ''));
+  h += pjCard('Documents — status bifurcation', `<div style="overflow-x:auto"><table class="dt num"><tr><th style="text-align:left">Status</th><th>Documents</th><th>Share</th></tr>
+    ${row('Total documents', d.total, '', '', 0)}
+    ${row('Submitted by BHEL', sub, '#1d4ed8', '', 1)}
+    ${row('Approved', C.approved, '#15803d', 'approved + Cat-02', 2)}
+    ${dm ? row('Approved in PEDM', apP, '', 'Cat-01 / Cat-04', 3) + row('Cat-02 — approved with comments', dm, '', 'BHEL to send the corrected revision', 3) : ''}
+    ${row('With GSECL / Consultant', C.gsecl, '#d97706', 'under review, pending for approval', 2)}
+    ${row('With BHEL — resubmission pending', C.bhel, '#7c3aed', 'commented (Cat-03 etc.), BHEL to resubmit', 2)}
+    ${row('To be submitted by BHEL', toSub, '#94a3b8', '', 1)}
+    ${row('Due, not submitted', C.overdue, '#be123c', 'first submission due, schedule date passed', 2)}
+    ${row('Not yet due', C.notdue, '#94a3b8', 'scheduled later', 2)}
+    ${pjN(C.other) ? row('No status in PEDM', C.other, '#64748b', '', 2) : ''}</table></div>`, conMore(d.fetched ? 'read ' + conDate(String(d.fetched).slice(0, 10)) : ''));
+  const A = d.ageing || {}, AK = ['0–15 d', '16–30 d', '31–60 d', 'over 60 d'];
+  h += pjCard('How long they have been waiting', vzStack([['gsecl', 'With GSECL / Consultant'], ['bhel', 'With BHEL']].filter(([k]) => A[k]).map(([k, l]) => ({k: l, parts: A[k], label: fmt(A[k].reduce((t, v) => t + v, 0))})),
+    AK.map((k, i) => ({k, c: ['#15803d', '#ca8a04', '#d97706', '#be123c'][i]}))), conMore('days pending'));
+  const chart = rows => vzStack(rows.slice(0, 20).map(r => ({k: String(r.k).length > 22 ? String(r.k).slice(0, 21) + '…' : r.k, parts: PJ_DOC.map(([k]) => pjN(r[k])), label: fmt(pjN(r.total))})), PJ_DOC.map(([k, l, c]) => ({k: l, c})));
+  const tbl = (title, rows, open) => rows && rows.length ? pjCard(title, chart(rows)) + `<details class="card pj-det"${open ? ' open' : ''}><summary><h2 style="margin:0">${title} — figures</h2></summary><div style="overflow-x:auto;margin-top:8px"><table class="dt num">
+    <tr><th style="text-align:left"></th><th>Total</th>${PJ_DOC.map(([k, l, c]) => `<th style="color:${c}">${PJ_DOC_SHORT[k]}</th>`).join('')}</tr>
+    ${rows.map(r => `<tr><td style="text-align:left"><b>${esc(r.k)}</b></td><td><b>${fmt(pjN(r.total))}</b></td>${PJ_DOC.map(([k]) => `<td>${pjN(r[k]) ? fmt(pjN(r[k])) : '·'}</td>`).join('')}</tr>`).join('')}
+    <tr style="font-weight:700"><td style="text-align:left">Total</td><td>${fmt(d.total)}</td>${PJ_DOC.map(([k]) => `<td>${fmt(pjN(C[k]))}</td>`).join('')}</tr></table></div></details>` : '';
+  h += tbl('By document type', d.by_type) + tbl('By purpose (approval / information)', d.by_purpose) + tbl('By approval category', d.by_category) + tbl('By BHEL division', d.by_division);
+  const Ls = d.lists || {}, li = [['pending_approval', 'Pending approval (with GSECL / Consultant)'], ['resub_pending', 'Resubmission pending (BHEL)'], ['due_not_submitted', 'Due, not submitted'],
+    ['icat_first_pending', 'Inspection categorisation — first submission pending'], ['icat_submitted', 'Inspection categorisation — submitted'], ['comments', 'Comments given to BHEL'], ['compliance', 'Compliance reports'], ['rfc', 'Released for construction'], ['mdcc_approve', 'MDCC requests to approve']];
+  h += pjCard('PEDM registers', `<div class="pj-list">${li.filter(([k]) => Ls[k] !== null && Ls[k] !== undefined).map(([k, l]) => `<div class="pj-li"><span class="pj-d" style="background:#475569">${fmt(pjN(Ls[k]))}<small>docs</small></span><span class="pj-t"><b>${l}</b></span></div>`).join('')}</div>
+    <div class="note-src">Counts of BHEL PEDM's own lists, read by the portal. A list can differ from the status above when BHEL's list is not up to date.</div>`);
+  return h;
+}
+
+// ---------------------------------------------------------------- the rest of the portal's finance ledger
+
+/** Cash plan against actual, invoice status and ageing, BBU-wise billing, eUrja orders, finance checks and the invoice / payment registers. */
+function pjLedgerMore(L) {
+  const cr = v => '₹' + fmt(pjN(v) / 1e7, 1) + ' Cr', d10 = v => v ? conDate(String(v).slice(0, 10)) : '—', T = L.totals || {}, C7 = v => pjN(v) / 1e7;
+  let h = '';
+  // the contract at a glance: paid, invoiced but not paid, still to bill; the advance and its recovery; payments by type
+  const MO = pjMoney(), con = MO.con || C7(T.contract) || C7(T.awarded), paid = MO.paid || C7(T.paid), inv = C7(T.invoiced);
+  if (con) h += pjCard('Contract position', `<div style="display:flex;gap:14px;align-items:center;flex-wrap:wrap">${vzRing(paid / con * 100, {label: 'Paid', sub: '₹' + fmt(paid, 0) + ' of ₹' + fmt(con, 0) + ' Cr', tone: 'ok', size: 104, dec: 1})}
+      ${pjN(T.advance_paid) ? vzRing(pjN(T.advance_recovered) / pjN(T.advance_paid) * 100, {label: 'Advance recovered', sub: cr(T.advance_recovered) + ' of ' + cr(T.advance_paid), tone: 'warn', size: 104, dec: 1}) : ''}
+      <div style="flex:1;min-width:190px">${vzDonut([{k: 'Paid', n: Math.round(paid), c: '#15803d'}, {k: 'Invoiced, not paid', n: Math.max(0, Math.round(inv - (paid - C7(T.advance_paid)))), c: '#d97706'}, {k: 'Still to pay / bill', n: Math.max(0, Math.round(con - paid - Math.max(0, inv - (paid - C7(T.advance_paid))))), c: '#cbd5e1'}], {label: '₹ Cr contract', center: Math.round(con), size: 110, stroke: 16})}</div></div>`);
+  const pt = (L.pay_types || []).filter(x => pjN(x.value) > 0);
+  if (pt.length) h += pjCard('Payments by type', vzDonut(pt.map((x, i) => ({k: x.k + ' (' + fmt(x.n) + ')', n: Math.round(C7(x.value) * 10) / 10, c: ['#15803d', '#0891b2', '#d97706', '#7c3aed', '#be123c', '#475569'][i % 6]})), {label: '₹ Cr paid', center: Math.round(paid)}));
+  const cp = L.cash_plan || [];
+  if (cp.length) h += pjCard('Cash plan against actual — chart', vzStack(cp.map(x => ({k: x.fy, parts: [Math.min(pjN(x.actual_cr), pjN(x.planned_cr) || pjN(x.actual_cr)), Math.max(0, pjN(x.planned_cr) - pjN(x.actual_cr)), Math.max(0, pjN(x.actual_cr) - (pjN(x.planned_cr) || pjN(x.actual_cr)))], label: (x.actual_cr === null ? '—' : fmt(pjN(x.actual_cr), 0)) + ' / ' + (x.planned_cr === null ? '—' : fmt(pjN(x.planned_cr), 0))})),
+    [{k: 'Spent', c: '#15803d'}, {k: 'Plan not yet spent', c: '#cbd5e1'}, {k: 'Above plan', c: '#0891b2'}]), conMore('₹ Cr actual / plan'));
+  if (cp.length) h += pjCard('Cash plan against actual', `<div style="overflow-x:auto"><table class="dt num"><tr><th style="text-align:left">Year</th><th>Plan ₹ Cr</th><th>Actual ₹ Cr</th><th>Actual / plan</th></tr>
+    ${cp.map(x => `<tr><td style="text-align:left">${esc(x.fy)}</td><td>${x.planned_cr === null ? '—' : fmt(pjN(x.planned_cr), 0)}</td><td>${x.actual_cr === null ? '—' : fmt(pjN(x.actual_cr), 2)}</td><td>${pjN(x.planned_cr) && x.actual_cr !== null ? fmt(pjN(x.actual_cr) / pjN(x.planned_cr) * 100, 0) + '%' : '—'}</td></tr>`).join('')}
+    <tr style="font-weight:700"><td style="text-align:left">Total</td><td>${fmt(cp.reduce((t, x) => t + pjN(x.planned_cr), 0), 0)}</td><td>${fmt(cp.reduce((t, x) => t + pjN(x.actual_cr), 0), 2)}</td><td></td></tr></table></div>`);
+  const st = L.inv_status || [], ag = L.ageing || {};
+  if (st.length) h += pjCard('Invoices by status', vzBars(st.map(x => ({k: x.k, v: pjN(x.n), label: fmt(x.n) + ' · ' + cr(x.value), c: /paid/i.test(x.k) ? '#15803d' : /certif/i.test(x.k) ? '#0891b2' : /reject|held/i.test(x.k) ? '#be123c' : '#d97706'}))) +
+    `<div class="note-src">Average days: certification ${ag.cert_days === null || ag.cert_days === undefined ? '—' : fmt(ag.cert_days, 1)} · payment after certification ${ag.pay_days === null || ag.pay_days === undefined ? '—' : fmt(ag.pay_days, 1)}.</div>`);
+  const B = ag.buckets || {}, open = Object.values(B).reduce((t, o) => t + Object.values(o).reduce((a, v) => a + v, 0), 0);
+  if (Object.keys(B).length) h += pjCard('Invoice ageing (open invoices)', open ? vzStack(Object.keys(B).map(k => ({k: 'Waiting ' + k.toLowerCase(), parts: Object.values(B[k])})), Object.keys(Object.values(B)[0]).map((k, i) => ({k: k + ' d', c: ['#15803d', '#ca8a04', '#d97706', '#be123c'][i]}))) : conEmpty('No invoice is waiting for certification or payment.'));
+  const po = L.po || {};
+  if (po.n) h += vzKpis([{k: 'eUrja purchase orders', v: fmt(po.n), sub: cr(po.value) + ' · ' + fmt(po.open) + ' open'}, {k: 'BBU items', v: fmt(L.bbu_n), sub: 'bill of quantities lines'}], 2);
+  const bb = L.bbu || [];
+  if (bb.length) h += pjCard('BBU-wise billing and payment — largest items', vzStack(bb.slice(0, 15).map(x => ({k: String(x.bbu_no || x.item_code || '') + (x.bhel_unit ? ' · ' + x.bhel_unit : ''), parts: [C7(x.paid), Math.max(0, C7(x.invoiced) - C7(x.paid)), Math.max(0, C7(x.basic_amount) - Math.max(C7(x.invoiced), C7(x.paid)))], label: '₹' + fmt(C7(x.basic_amount), 0) + ' Cr'})),
+    [{k: 'Paid', c: '#15803d'}, {k: 'Invoiced, not paid', c: '#d97706'}, {k: 'To bill', c: '#cbd5e1'}]));
+  if (bb.length) h += `<details class="card pj-det"><summary><h2 style="margin:0">BBU-wise billing and payment <span class="more muted" style="font-weight:500;font-size:11.5px">largest ${bb.length} of ${fmt(L.bbu_n)}</span></h2></summary><div style="overflow-x:auto;margin-top:8px"><table class="dt num">
+    <tr><th style="text-align:left">BBU</th><th>Value</th><th>Invoiced</th><th>Paid</th><th>% paid</th></tr>
+    ${bb.map(x => `<tr><td style="text-align:left"><b>${esc(x.bbu_no || x.item_code || '')}</b><small style="display:block">${esc([x.bhel_unit, x.category, String(x.description || '').slice(0, 60)].filter(Boolean).join(' · '))}</small></td><td>${cr(x.basic_amount)}</td><td>${cr(x.invoiced)}</td><td>${cr(x.paid)}</td><td>${pjN(x.basic_amount) ? fmt(pjN(x.paid) / pjN(x.basic_amount) * 100, 1) + '%' : '—'}</td></tr>`).join('')}</table></div></details>`;
+  const ck = L.checks || [];
+  if (ck.length) h += pjCard('Finance checks', vzBars(ck.map(x => ({k: x.check, v: pjN(x.n), c: x.level === 'bad' ? '#be123c' : '#d97706'}))), conMore('entries to look at'));
+  if (ck.length) h += `<details class="card pj-det"><summary><h2 style="margin:0">Finance checks — details <span class="more muted" style="font-weight:500;font-size:11.5px">${fmt(ck.reduce((t, x) => t + pjN(x.n), 0))} entries to look at</span></h2></summary><div class="pj-list" style="margin-top:10px">
+    ${ck.map(x => `<div class="pj-li"><span class="pj-d" style="background:${x.level === 'bad' ? '#be123c' : '#d97706'}">${fmt(pjN(x.n))}<small>items</small></span><span class="pj-t"><b>${esc(x.check)}</b><span>${esc(x.note || '')}${(x.refs || []).length ? ' · ' + esc(x.refs.join(', ')) + (pjN(x.n) > x.refs.length ? ' …' : '') : ''}</span></span></div>`).join('')}</div></details>`;
+  const iv = L.invoices || [];
+  if (iv.length) h += `<details class="card pj-det"><summary><h2 style="margin:0">BHEL invoices <span class="more muted" style="font-weight:500;font-size:11.5px">latest ${iv.length}</span></h2></summary><div class="pj-list" style="margin-top:10px">
+    ${iv.map(x => `<div class="pj-li"><span class="pj-d" style="background:${/paid/i.test(x.status) ? '#15803d' : '#d97706'}">${fmt(pjN(x.total_claimed_basic) / 1e7, 2)}<small>₹ Cr</small></span><span class="pj-t"><b>${esc(x.invoice_no)}</b><span>${esc([d10(x.invoice_date), x.invoice_type, x.bhel_unit, x.status, pjN(x.paid) ? 'paid ' + cr(x.paid) : ''].filter(Boolean).join(' · '))}</span></span></div>`).join('')}</div></details>`;
+  const pv = L.payments || [];
+  if (pv.length) h += `<details class="card pj-det"><summary><h2 style="margin:0">Payments <span class="more muted" style="font-weight:500;font-size:11.5px">latest ${pv.length}</span></h2></summary><div class="pj-list" style="margin-top:10px">
+    ${pv.map(x => `<div class="pj-li"><span class="pj-d" style="background:#15803d">${fmt(pjN(x.gross_amount) / 1e7, 2)}<small>₹ Cr</small></span><span class="pj-t"><b>${esc(x.payment_type || 'Payment')}${x.payment_ref ? ' · ' + esc(x.payment_ref) : ''}</b><span>${esc([d10(x.payment_date), x.bhel_unit, 'net ' + cr(x.net_amount), pjN(x.tds_amount) ? 'TDS ' + cr(x.tds_amount) : ''].filter(Boolean).join(' · '))}</span></span></div>`).join('')}</div></details>`;
+  return h;
 }

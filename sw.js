@@ -1,9 +1,9 @@
 // GSECL Connect for the web: keeps the app's own files on the device, so it opens quickly and without a network.
 // Calls to the GSECL Connect service and data sources always go to the network (nothing of them is stored here).
 // GSECL Connect and GSECL Logbook may share a site: each keeps (and clears) only its own copies.
-const APP = 'connect', VERSION = APP + ':3.30.4-web-6227fb22f9';
+const APP = 'connect', VERSION = APP + ':3.34.2-web-8f99357775';
 const mine = k => k.startsWith(APP + ':') || (APP === 'connect' && k.indexOf(':') < 0);   // Connect's copies before 3.29 had no prefix
-const FILES = ["./", "admin2.js", "admin3.js", "app-main-1.js", "app-main-2.js", "apple-touch-icon.png", "ask.js", "chartint.js", "chat.js", "coal.js", "coalmap.js", "coalstock.js", "config.js", "connect.js", "dash2.js", "dashimp.js", "daypick.js", "dsm.js", "dsmlive.js", "energy.js", "genpages.js", "gsecl_logo.png", "gujarat.js", "gujtrend.js", "hysol.js", "icon-192.png", "icon-512.png", "icon-maskable.png", "index.html", "leaflet.css", "leaflet.js", "loadfc.js", "logic.js", "manifest.webmanifest", "mode.js", "paf.js", "plan.js", "profile.js", "projects.js", "sa.js", "safety.js", "srcmix.js", "stage3.js", "topbar.js", "trend.js", "viz.js", "web-bridge.js", "web-dsm.js", "web-start.js", "web.css", "work.js", "wtps8.js"];
+const FILES = ["./", "admin2.js", "admin3.js", "app-main-1.js", "app-main-2.js", "apple-touch-icon.png", "ask.js", "chartint.js", "chat.js", "coal.js", "coalmap.js", "coalstock.js", "config.js", "connect.js", "dash2.js", "dashimp.js", "dataexp.js", "daypick.js", "dsm.js", "dsmlive.js", "energy.js", "genpages.js", "gsecl_logo.png", "gujarat.js", "gujtrend.js", "hysol.js", "icon-192.png", "icon-512.png", "icon-maskable.png", "index.html", "leaflet.css", "leaflet.js", "loadfc.js", "logic.js", "manifest.webmanifest", "mode.js", "paf.js", "plan.js", "profile.js", "projects.js", "sa.js", "safety.js", "srcmix.js", "stage3.js", "topbar.js", "trend.js", "viz.js", "web-bridge.js", "web-dsm.js", "web-start.js", "web.css", "work.js", "wtps8.js", "xlsx.js"];
 
 self.addEventListener('install', e => {
   e.waitUntil(caches.open(VERSION).then(c => c.addAll(FILES)).then(() => self.skipWaiting()));

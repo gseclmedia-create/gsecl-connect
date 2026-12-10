@@ -427,7 +427,7 @@ function oReg() {
       <label style="font-size:11px;color:var(--muted)">To<input class="search" id="oTo" type="date" value="${esc(W.sel.pto || p.to)}" style="margin:2px 0 0;padding:8px"></label>
       <button class="btn" data-tact="oapply" style="background:var(--accent);color:#fff;border-color:var(--accent);margin:0">Show</button></div>` : ''}
     ${st ? wSel('ounit', W.sel.ounit || '', 'All units of ' + st, stUnits.map(u => u.code), stUnits.map(u => `Unit ${u.unit} · ${u.code} · ${fmt(u.capacity_mw)} MW`)) : ''}
-    <div class="note-src" style="text-align:center;margin:0 0 8px">${W.busy ? 'Reading the outage register…' : `Read from the Google Sheet at ${oClock(W.data.ostamp)}`} · <a data-tact="oreload">Refresh</a></div>`;
+    <div class="note-src" style="text-align:center;margin:0 0 8px">${W.busy ? 'Reading the outage register…' : `Read from ${conSrc('outage_pack')} at ${oClock(W.data.ostamp)}`} · <a data-tact="oreload">Refresh</a></div>`;
   if (d.can_edit) h += `<div style="margin-bottom:10px">${wBtn('Record an outage', 'editout', '', true)}</div>`;
   h += `<div class="card"><h2>${conDate(p.from)} – ${conDate(p.to)} ${conMore(c.code || c.st || 'All GSECL')}</h2><div class="tstats" style="grid-template-columns:repeat(3,1fr)">
       <div><span>Trips</span><b class="num">${t.trips}</b><small>${wNum(t.forced + t.planned + t.reserve + t.other, 1)} h out</small></div>
@@ -470,7 +470,7 @@ function oReg() {
 
 // Sources in a fixed order with their colours (--k1 … --k8; checked for colour-blind separation in this order).
 const CAP_ORDER = ['Coal', 'Lignite', 'Gas & diesel', 'Hydro', 'Nuclear', 'Solar', 'Wind', 'Other RE'];
-const capCol = c => `var(--k${CAP_ORDER.indexOf(c) + 1})`;
+const capCol = c => `var(--k${(CAP_ORDER.includes(c) ? CAP_ORDER.indexOf(c) : CAP_ORDER.indexOf('Solar')) + 1})`;   // the merged RE line takes solar's colour
 /** Station type / fuel text -> capacity source. */
 const capOf = t => { t = String(t || '').toLowerCase(); return /lignite/.test(t) ? 'Lignite' : /coal|thermal/.test(t) ? 'Coal' : /gas|diesel/.test(t) ? 'Gas & diesel'
   : /hydro/.test(t) ? 'Hydro' : /nuclear/.test(t) ? 'Nuclear' : /solar/.test(t) ? 'Solar' : /wind/.test(t) ? 'Wind' : 'Other RE'; };
@@ -519,7 +519,13 @@ function wCapacity() {
   // GSECL against Gujarat, source by source.
   const g = byName('GSECL'), guj = byName('Gujarat');
   if (g && guj) {
-    const gv = vals(g), jv = vals(guj), rows = used.filter(c => jv[c] > 0);
+    let gv = vals(g), jv = vals(guj), rows = used.filter(c => jv[c] > 0);
+    // CEA gives Gujarat's wind, solar and other RE as one figure: compare them as one line, never solar against a zero
+    const RE = ['Wind', 'Solar', 'Other RE'], RE1 = 'Wind, solar & other RE';
+    if (!(jv.Wind > 0) && !(jv.Solar > 0) && jv['Other RE'] > 0) {
+      const merge = v => { const o = {...v}; o[RE1] = RE.reduce((t, c) => t + (v[c] || 0), 0); RE.forEach(c => delete o[c]); return o; };
+      gv = merge(gv); jv = merge(jv); rows = rows.filter(c => !RE.includes(c)).concat(RE1);
+    }
     h += `<div class="card"><h2>GSECL's share of Gujarat ${conMore(fmt(g.total / guj.total * 100, 1) + '% overall')}</h2>${rows.map(c => { const pct = (gv[c] || 0) / jv[c] * 100;
       return `<div class="srow" style="cursor:default"><div class="top"><span class="nm"><i style="display:inline-block;width:10px;height:10px;border-radius:2px;margin-right:6px;background:${capCol(c)}"></i>${esc(c)}</span><span class="vals num"><b style="color:var(--ink)">${fmt(pct, 1)}%</b> · ${fmt(gv[c] || 0)} of ${fmt(jv[c])} MW</span></div>
         <div style="height:10px;margin-top:6px;border-radius:3px;background:var(--soft);overflow:hidden"><div style="height:100%;width:${Math.min(100, pct)}%;background:${capCol(c)};border-radius:3px"></div></div></div>`; }).join('')}</div>`;

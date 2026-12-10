@@ -15,14 +15,12 @@
     const ov = $('webLogin'); if (ov) ov.remove();
     document.documentElement.classList.add('web-ready');
     const list = [...document.querySelectorAll('script[type="text/x-app"]')];
-    for (const old of list) {
+    // all fetched at once, run in page order (async = false): the start no longer waits for each file in turn
+    await Promise.all(list.map(old => new Promise(ok => {
       const s = document.createElement('script');
-      if (old.dataset.src) {
-        s.src = old.dataset.src;
-        await new Promise(ok => { s.onload = ok; s.onerror = ok; document.body.appendChild(s); });
-      } else { s.textContent = old.textContent; document.body.appendChild(s); }
-      old.remove();
-    }
+      if (old.dataset.src) { s.src = old.dataset.src; s.async = false; s.onload = ok; s.onerror = ok; } else { s.textContent = old.textContent; ok(); }
+      document.body.appendChild(s); old.remove();
+    })));
     // This browser's figures are copies of what the Android phones sent: never sent back as its own readings
     // (that would make old data look new). Live sharing and the generation readings are left to the phones.
     window.liveMine = () => {};
@@ -257,3 +255,11 @@
     navigator.serviceWorker.addEventListener('controllerchange', () => { if (had && !reloaded) { reloaded = true; location.reload(); } });
   }
 })();
+
+// Server pilot (/connect-pilot/): everything runs on the GSECL server's test copy; a red bar says so on every screen.
+if ((window.GSECL_WEB || {}).pilot) {
+  const b = document.createElement('div');
+  b.textContent = 'SERVER PILOT · runs fully on the GSECL server · saves here are a test only and do not reach the Google Sheet';
+  b.style.cssText = 'position:fixed;left:0;right:0;bottom:0;z-index:99999;background:#b91c1c;color:#fff;font:600 12px/1.3 system-ui,sans-serif;padding:6px 10px;text-align:center;pointer-events:none';
+  (document.body ? Promise.resolve() : new Promise(r => document.addEventListener('DOMContentLoaded', r))).then(() => document.body.appendChild(b));
+}

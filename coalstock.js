@@ -118,7 +118,7 @@ function spKeepTyped() {
 
 const spClock = () => (SP.last ? new Date(SP.last).toLocaleTimeString('en-IN', {hour: '2-digit', minute: '2-digit', second: '2-digit'}) : '—');
 /** "Synced from Google Sheet 12:40:05 · Sync now" */
-const spSyncLine = () => `<div class="note-src" id="spStamp" style="text-align:center;margin:0 0 8px">${SP.busy ? 'Reading the Google Sheet…' : `Synced from the Google Sheet at ${spClock()}`}${
+const spSyncLine = () => `<div class="note-src" id="spStamp" style="text-align:center;margin:0 0 8px">${SP.busy ? `Reading ${conSrc('coal_data')}…` : `Synced from ${conSrc('coal_data')} at ${spClock()}`}${
   spInterval() ? ` · every ${spInterval() < 60 ? spInterval() + ' s' : spInterval() / 60 + ' min'}` : ' · automatic sync off'} · <a data-sact="sync">Sync now</a></div>`;
 function spStamp() { const el = $('spStamp'); if (el) el.outerHTML = spSyncLine(); }
 
@@ -258,7 +258,7 @@ function sTrend() {
       <div class="keyline"><span><i style="width:14px;height:8px;border-radius:3px;background:var(--run)"></i>Receipt</span><span><i style="width:14px;height:8px;border-radius:3px;background:var(--coal)"></i>Consumption</span>${T.scope === 'ALL' ? plants.map((p, i) => `<span><i style="width:14px;height:3px;background:var(--s${i + 1})"></i>${p} stock</span>`).join('') : '<span><i style="width:14px;height:3px;background:var(--accent)"></i>Stock</span>'}</div>
       ${csvBtn('spTr', `Coal_${T.scope === 'ALL' ? 'GSECL' : T.scope}_${from}_${to}`, ['Date', 'Plant', 'Opening stock MT', 'Receipt MT', 'Consumption MT', 'End stock MT', 'Availability days'],
         rows.slice().sort((a, b) => a.date.localeCompare(b.date) || String(a.plant).localeCompare(String(b.plant))).map(r => [r.date, r.plant, r.prev_stock, r.receipt, r.consumption, r.end_stock, r.availability_days]))}`
-      : spEmpty(SP.busy ? 'Reading the Google Sheet…' : 'No entries in this period.')}</div>`;
+      : spEmpty(SP.busy ? `Reading ${conSrc('coal_data')}…` : 'No entries in this period.')}</div>`;
 }
 
 function sDrawTrend() {
