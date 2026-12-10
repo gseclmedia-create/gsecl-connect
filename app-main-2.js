@@ -1738,6 +1738,7 @@ $('accPass').addEventListener('click', () => { if (hasNative('changePassword')) 
 
 /** What's new in each version (Profile › About): interface and feature changes users notice, the newest first. */
 const RELEASE_NOTES = [
+  ['3.34.3', '10 Dec 2026', ['Generation › Solar: live solar plants from the plant SCADA (Raghanesda Ph-2, 100 MW). Tap a plant for its detail: export MW, generation today, CUF, PR, irradiance, feeders and incomers, every inverter (PCU) with status, and all parameters.']],
   ['3.34.2', '10 Dec 2026', ['Export data: station-wise and unit-wise hourly generation of a day in MWh, grouped Coal / Lignite / Gas / Hydro with station, fuel and GSECL totals and the day total.']],
   ['3.34.1', '10 Dec 2026', ['Projects: contract value and paid amount as the portal shows them, both including tax (₹8,850 Cr contract), and overall progress as on the portal (actual of planned).']],
   ['3.34.0', '9 Dec 2026', [

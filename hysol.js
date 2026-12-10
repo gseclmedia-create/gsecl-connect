@@ -225,7 +225,8 @@ function soRender() {
   const muOf = (date, site) => { const x = d.entries.find(e => e.date === date && e.site === site); return x ? x.mu : null; };
   const dayTot = date => { const v = d.entries.filter(e => e.date === date); return v.length ? v.reduce((t, e) => t + e.mu, 0) : null; };
   const cap = sites.filter(s => s.active).reduce((t, s) => t + s.capacity_mw, 0);
-  let h = (window.SOLAR_ONLY ? soOnlyHead() : '') + hsMsg() + (HS.soErr ? `<div class="alert err" style="margin:0 0 10px"><span>⚠</span><span>${esc(HS.soErr)}</span></div>` : '');
+  if (!d.outside && HS.slPlant) { box.innerHTML = slPlantView(); return; }
+  let h = (window.SOLAR_ONLY ? soOnlyHead() : '') + hsMsg() + (!d.outside ? slCard() : '') + (HS.soErr ? `<div class="alert err" style="margin:0 0 10px"><span>⚠</span><span>${esc(HS.soErr)}</span></div>` : '');
 
   if (!d.outside) {
     const yT = dayTot(yday), mStart = yday.slice(0, 8) + '01', mtd = d.entries.filter(e => e.date >= mStart && e.date <= yday).reduce((t, e) => t + e.mu, 0);
@@ -347,6 +348,8 @@ document.addEventListener('click', e => {
   if (a === 'wrd') return hyWrdAuto(true);
   if (a === 'hysave') return hySave();
   if (a === 'sosave') return soSave();
+  if (a === 'slplant') { HS.slPlant = arg; soRender(); slLoad(true); window.scrollTo(0, 0); return; }
+  if (a === 'slback') { HS.slPlant = ''; return soRender(); }
   if (a === 'soday') { HS.soEdit = {date: arg}; soRender(); setTimeout(() => $('so_date') && $('so_date').scrollIntoView({behavior: 'smooth', block: 'center'}), 60); return; }
   if (a === 'siteedit') { HS.siteEdit = arg ? Object.assign({}, HS.so.sites.find(s => s.site === arg)) : {}; soRender(); setTimeout(() => $('soSiteForm') && $('soSiteForm').scrollIntoView({behavior: 'smooth', block: 'start'}), 60); return; }
   if (a === 'sitecancel') { HS.siteEdit = null; return soRender(); }
@@ -359,7 +362,66 @@ document.addEventListener('change', e => {
   if (e.target.id === 'so_date') { HS.soEdit = {date: e.target.value}; return soRender(); }
 });
 function hyShow() { hyRender(); hyLoad(); }
-function soShow() { soRender(); soLoad(); }
+function soShow() { soRender(); soLoad(); slLoad(); }
+
+// ================================================================ Solar plants, live (SCADA web export, read by the service: solar_live)
+
+HS.sl = null; HS.slAt = 0; HS.slBusy = false; HS.slErr = ''; HS.slPlant = '';
+async function slLoad(force = false) {
+  if (HS.slBusy || typeof conCall !== 'function' || (!force && Date.now() - HS.slAt < 25e3)) return;
+  HS.slBusy = true;
+  const r = await conCall('solar_live', {});
+  HS.slBusy = false; HS.slAt = Date.now();
+  if (r.ok) { HS.sl = r.data.plants || []; HS.slErr = ''; } else HS.slErr = /unknown action/i.test(r.error) ? 'Live plant data needs the new Code.gs (paste and deploy a new version).' : r.error;
+  soRender();
+}
+setInterval(() => { const v = $('v-solar'); if (v && v.classList.contains('on') && !document.hidden) slLoad(); }, 30e3);
+/** Value of the first row whose name matches, from one plant's groups. */
+const slVal = (p, re) => { for (const g of p.groups || []) for (const r of g.rows) if (re.test(r[0])) return r[1]; return null; };
+function slPcus(p) {
+  const m = {};
+  (p.groups || []).forEach(g => g.rows.forEach(([l, v]) => { const x = /^(IR\d+)_PCU([A-Z])\s+(AC POWER|AC REACT POWER|DC POWER)$/i.exec(l); if (!x) return;
+    const k = x[1] + '-' + x[2].toUpperCase(), o = m[k] || (m[k] = {k, ir: x[1], pcu: x[2].toUpperCase()}); o[{'AC POWER': 'ac', 'AC REACT POWER': 'kvar', 'DC POWER': 'dc'}[x[3].toUpperCase()]] = v; }));
+  const list = Object.values(m).sort((a, b) => a.k.localeCompare(b.k)), acs = list.map(x => x.ac).filter(v => v !== null && v !== undefined).sort((a, b) => a - b);
+  const med = acs.length ? acs[Math.floor(acs.length / 2)] : 0;
+  list.forEach(x => { x.status = x.ac === null || x.ac === undefined ? 'No data' : med < 50 ? 'Idle' : x.ac < med * 0.05 ? 'Offline' : x.ac < med * 0.75 ? 'Low' : 'Running'; });
+  return {list, med};
+}
+function slCard() {
+  const P = HS.sl;
+  if (!P) return HS.slErr ? `<div class="card"><h2>Solar plants · live</h2><div class="empty">${esc(HS.slErr)}</div></div>` : '';
+  return `<div class="card"><h2>Solar plants · live <span class="more muted" style="font-weight:500;font-size:11.5px">SCADA, every 30 s</span></h2><div class="pj-list">${P.map(p => { const mw = slVal(p, /^OGVCB ACTIVE POWER/i), e = slVal(p, /^Total Daily Generation/i), st = slPcus(p).list, run = st.filter(x => x.status === 'Running').length;
+    return `<div class="pj-li" data-hact="slplant" data-harg="${esc(p.id)}" style="cursor:pointer"><span class="pj-d" style="background:${p.error ? '#be123c' : '#f59e0b'}">${mw !== null ? fmt(mw, 1) : '—'}<small>MW</small></span>
+      <span class="pj-t"><b>${esc(p.name)}</b><span>${p.error ? esc(p.error) : `${fmt(p.mw)} MW · today ${fmt(e, 1)} MWh · CUF ${fmt(slVal(p, /^CUF_TODAY/i), 2)}% · PCUs ${run}/${st.length} running`}</span></span><span style="margin-left:auto;font-size:20px;color:var(--muted)">›</span></div>`; }).join('')}</div>
+    ${HS.slErr ? `<div class="note-src">${esc(HS.slErr)}</div>` : ''}</div>`;
+}
+function slPlantView() {
+  const p = (HS.sl || []).find(x => x.id === HS.slPlant);
+  let h = `<div style="margin-bottom:8px">${hsBtn('‹ Solar', 'slback', '')}</div>`;
+  if (!p) return h + '<div class="sk" style="height:220px"></div>';
+  if (p.error) return h + `<div class="card"><h2>${esc(p.name)}</h2><div class="empty">${esc(p.error)}</div></div>`;
+  const v = re => slVal(p, re), mw = v(/^OGVCB ACTIVE POWER/i), {list, med} = slPcus(p), cnt = s => list.filter(x => x.status === s).length;
+  const ac = list.reduce((t, x) => t + (x.ac || 0), 0), dc = list.reduce((t, x) => t + (x.dc || 0), 0);
+  h += `<div class="card"><h2>${esc(p.name)} <span class="more muted" style="font-weight:500;font-size:11.5px">as on ${esc(String(p.at).slice(11, 16))}</span></h2>
+    ${vzKpis([{k: 'Export (OG VCB)', v: fmt(mw, 2) + ' MW', sub: mw !== null && p.mw ? fmt(mw / p.mw * 100, 1) + '% of ' + fmt(p.mw) + ' MW' : '', tone: 'ok'},
+      {k: 'Generation today', v: fmt(v(/^Total Daily Generation/i), 2) + ' MWh', sub: 'CUF ' + fmt(v(/^CUF_TODAY/i), 2) + '%'},
+      {k: 'PR (instant)', v: fmt(v(/^PR_INST/i), 2) + '%', sub: 'PR energy ' + fmt(v(/^PR_ENERGY/i), 2) + '%'},
+      {k: 'Irradiance (tilted)', v: fmt(v(/Irradiance Tilted/i), 0) + ' W/m²', sub: 'horizontal ' + fmt(v(/Irradiance Horizontal/i), 0) + ' W/m²'},
+      {k: 'PCUs', v: cnt('Running') + ' / ' + list.length, sub: [cnt('Low') && cnt('Low') + ' low', cnt('Offline') && cnt('Offline') + ' offline', cnt('Idle') && 'idle (no sun)'].filter(Boolean).join(' · ') || 'all running', tone: cnt('Offline') ? 'bad' : cnt('Low') ? 'warn' : 'ok'},
+      {k: 'PCU AC / DC', v: fmt(ac / 1000, 2) + ' MW', sub: 'DC ' + fmt(dc / 1000, 2) + ' MW' + (dc ? ' · ' + fmt(ac / dc * 100, 1) + '% conversion' : '')}], 2)}</div>`;
+  const inc = [];
+  (p.groups || []).forEach(g => g.rows.forEach(([l, x]) => { const m = /^(OGB\d|INC\d+B\d) ACTIVE POWER/i.exec(l); if (m) inc.push({k: m[1], v: x || 0, label: fmt(x, 2) + ' MW', c: /^OGB/.test(m[1]) ? '#1d4ed8' : '#f59e0b'}); }));
+  if (inc.length) h += `<div class="card"><h2>Feeders and incomers <span class="more muted" style="font-weight:500;font-size:11.5px">MW</span></h2>${vzBars(inc)}</div>`;
+  if (list.length) h += `<div class="card"><h2>Inverters (PCU) <span class="more muted" style="font-weight:500;font-size:11.5px">median ${fmt(med, 0)} kW</span></h2>
+    ${vzBars(list.map(x => ({k: x.ir + ' · PCU ' + x.pcu, v: x.ac || 0, label: fmt(x.ac, 0) + ' kW', c: {Running: '#15803d', Low: '#d97706', Offline: '#be123c'}[x.status] || '#94a3b8'})))}
+    <div style="overflow-x:auto;margin-top:8px"><table class="dt num"><tr><th style="text-align:left">PCU</th><th>AC kW</th><th>DC kW</th><th>AC/DC %</th><th>kVAR</th><th>Status</th></tr>
+    ${list.map(x => `<tr><td style="text-align:left"><b>${x.ir}</b> ${x.pcu}</td><td>${fmt(x.ac, 0)}</td><td>${fmt(x.dc, 0)}</td><td>${x.ac && x.dc ? fmt(x.ac / x.dc * 100, 1) : '—'}</td><td>${fmt(x.kvar, 0)}</td><td style="color:${{Running: '#15803d', Low: '#d97706', Offline: '#be123c'}[x.status] || 'inherit'}">${x.status}</td></tr>`).join('')}</table></div>
+    <div class="note-src">Status against the median AC power of all PCUs: offline under 5%, low under 75%.</div></div>`;
+  h += (p.groups || []).map(g => `<details class="card pj-det"${/WMS/.test(g.name) ? ' open' : ''}><summary><h2 style="margin:0">${esc(g.name)} <span class="more muted" style="font-weight:500;font-size:11.5px">${g.rows.length} parameters</span></h2></summary>
+    ${g.rows.length ? `<table class="dt num" style="margin-top:8px">${g.rows.map(r => `<tr><td style="text-align:left">${esc(r[0])}</td><td>${r[1] === null ? '—' : fmt(r[1], Math.abs(r[1]) < 100 ? 2 : 1)}</td><td style="text-align:left">${esc(r[2])}</td></tr>`).join('')}</table>` : `<div class="empty">${esc(g.error || 'No data')}</div>`}
+    ${g.note ? `<div class="note-src">${esc(g.note)}</div>` : ''}</details>`).join('');
+  return h + `<div class="note-src">Read from the plant SCADA web export (${esc(p.short || p.name)}), refreshed every 30 seconds while this page is open.</div>`;
+}
 
 if (soOnly()) soOnlyStart();
 else setTimeout(() => { if (typeof appCan === 'function' && appCan('generation')) conCall && hasConnect && hasConnect() && conCall('hydro_data', {days: 31}).then(r => { if (r.ok) { HS.hy = r.data; HS.hyAt = Date.now(); hyWrdAuto(); } }); }, 25000);
