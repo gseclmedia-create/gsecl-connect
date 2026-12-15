@@ -182,8 +182,32 @@ function kFiltered() {
   return list;
 }
 
-const kRakeCard = r => `<div class="oq" style="--oc:${kInside(r) ? 'var(--run)' : 'var(--rsd)'}" data-kact="rake" data-karg="${r.id}">
+const kRrs = r => Array.isArray(r.receipts) ? r.receipts.filter(c => c && c.rr_no) : [];
+const kNum = v => v === null || v === undefined || v === '' ? '' : String(v);
+function kRrLine(r) {
+  const rr = kRrs(r);
+  if (!rr.length) return '';
+  const w = rr.reduce((s, c) => s + (+c.wagons || 0), 0), mt = rr.reduce((s, c) => s + (+c.actual_wt || 0), 0);
+  return `<div class="live num" style="margin:4px 0 2px"><b>RR ${esc(rr.map(c => c.rr_no).join(', '))}</b>${w ? ' · ' + fmt(w) + ' wagons' : ''}${mt ? ' · ' + mt.toFixed(1) + ' MT' : ''}${(() => { const s = [...new Set(rr.map(c => [c.src_short, c.src_name].filter(Boolean).join(' · ')).filter(Boolean))]; return s.length ? ' · from ' + esc(s.join(', ')) : ''; })()}</div>`;
+}
+function kRrSection(r) {
+  const rr = kRrs(r);
+  if (!rr.length) return '';
+  const row = (l, v) => v === null || v === undefined || v === '' ? '' : `<div><span>${esc(l)}</span>${esc(v)}</div>`;
+  const rs = v => kNum(v) && '₹ ' + Number(v).toLocaleString('en-IN', {minimumFractionDigits: 2, maximumFractionDigits: 2});
+  return `<div class="card"><h2>Railway receipt${rr.length > 1 ? 's (' + rr.length + ')' : ''}</h2>${rr.map(c => `
+    <div class="oq" style="box-shadow:none;padding:0;margin:10px 0 0;border:0"><div class="oq-h"><span class="nm">RR ${esc(c.rr_no)}</span></div><div class="meta num">
+      ${row('RR date', c.rr_date)}${row('FNR', c.fnr)}
+      ${row('From station', [[c.src_short, c.src_name].filter(Boolean).join(' · '), [c.src_code, c.src_state].filter(Boolean).join(', ')].filter(Boolean).join(' — '))}${row('To siding', [c.dest_short, c.dest_name].filter(Boolean).join(' · '))}
+      ${row('Consignor', [[c.consignor_code, c.consignor_name].filter(Boolean).join(' · '), c.consignor_addr].filter(Boolean).join(' — '))}${row('Invoice', [c.invoice_no, c.invoice_date].filter(Boolean).join(' · '))}
+      ${row('Wagons', kNum(c.wagons))}${row('Actual weight', kNum(c.actual_wt) && c.actual_wt + ' MT')}${row('Chargeable weight', kNum(c.chargeable_wt) && c.chargeable_wt + ' MT')}
+      ${row('Freight', rs(c.freight))}${row('GST', rs(c.gst))}${row('Total freight', rs(c.total_freight))}
+    </div></div>`).join('')}</div>`;
+}
+
+const kRakeCard = r =>`<div class="oq" style="--oc:${kInside(r) ? 'var(--run)' : 'var(--rsd)'}" data-kact="rake" data-karg="${r.id}">
   <div class="oq-h"><span class="nm">${esc(r.rake_name || r.load_name || 'Rake')}</span>${kStatus(r)}<span class="cap num">${esc(r.station_to)}</span></div>
+  ${kRrLine(r)}
   <div class="meta num"><div><span>Consignor</span>${esc(r.mapped_consignor)} <span class="src-tag">${esc(r.consignor_category || '')}</span></div><div><span>From</span>${esc(r.station_from || '—')}</div>
     <div><span>Loaded</span>${kDay(r.loading_date)}</div><div><span>Expected arrival</span>${esc(kEtaText(r) || '—')}</div>
     <div><span>Now at</span>${esc(r.current_location || '—')}</div><div><span>Remaining</span>${kInside(r) ? 'Arrived' : r.rmng_km !== null && r.rmng_km !== undefined ? fmt(r.rmng_km) + ' km' : '—'}</div></div>
@@ -314,7 +338,7 @@ function kDetailRake(id) {
       ${row('Consignor (as reported)', r.raw_consignor)}${row('Consignee', r.consignee)}${row('Commodity', r.commodity)}${row('Wagons', [r.load_type, r.total_units && r.total_units + ' units', r.loaded_empty].filter(Boolean).join(' · '))}
       ${row('Loco', [r.loco_number, r.loco_type].filter(Boolean).join(' · '))}${row('Zone / division', [r.zone, r.division].filter(Boolean).join(' / '))}
       ${row('From division', r.division_from)}${row('Transit time', r.transit_time)}${row('Placement reason', r.placement_reason)}${row('CC rake', r.cc_rake)}
-    </div></div></div>`;
+    </div></div></div>` + kRrSection(r);
   if (!r.station_from) return h;
   if (K.routes[key] === undefined || K.routes[key] === 'wait') h += `<div class="card"><h2>Route</h2><div class="sk" style="height:120px"></div></div>`;
   else if (!route) h += `<div class="card"><h2>Route</h2>${kEmpty('Route details are not available for this rake right now.')}</div>`;

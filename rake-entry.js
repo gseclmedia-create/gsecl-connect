@@ -48,6 +48,29 @@ function rkHints(d) {
   };
 }
 
+/** FOIS receipts of the chosen TPS not yet entered, seen within 4 days of the receipt date (and of the chosen source). */
+function rkFoisList(d) {
+  if (!d.plant || d.id) return [];
+  const day = x => Date.parse(String(x).slice(0, 10)), at = d.receipt_date ? day(d.receipt_date) : Date.now();
+  return (RK.data?.fois || []).filter(f => f.plant === d.plant && !f.entered && Math.abs(day(f.first_seen) - at) <= 4 * 864e5
+    && (!d.source || !f.source || f.source === d.source || f.source.startsWith(d.source)));
+}
+
+/** One FOIS rake may carry several receipts; picking a receipt fills RR number, RR weight and wagons. */
+function rkFoisPick(rr) {
+  const d = RK.draft, at = d.receipt_date ? Date.parse(d.receipt_date) : Date.now();
+  // an RR number can come back in a later month: take the receipt nearest the entry date
+  const f = (RK.data?.fois || []).filter(x => x.rr_no === rr)
+    .sort((p, q) => Math.abs(Date.parse(String(p.first_seen).slice(0, 10)) - at) - Math.abs(Date.parse(String(q.first_seen).slice(0, 10)) - at))[0];
+  if (!f) return;
+  d.rr_no = f.rr_no;
+  const w = Number(f.actual_wt) || Number(f.chargeable_wt) || 0;
+  d.rr_weight_mt = w ? w : d.rr_weight_mt || '';
+  const wg = Number(f.wagons) || 0; if (wg) d.wagons = wg;
+  if (!d.source && RK_SOURCES.includes(f.source)) d.source = f.source;
+  RK.error = ''; rkShow();
+}
+
 function rkForm() {
   const d = RK.draft, lock = rkLock(), hint = rkHints(d), sources = RK.data?.sources || RK_SOURCES;
   const label = (text, control, top = true) => `<label style="display:block;font-size:12px;color:var(--muted)${top ? ';margin-top:10px' : ''}">${text}${control}</label>`;
@@ -61,6 +84,7 @@ function rkForm() {
     ${label('TPS', select('plant', pick('plant', RK_PLANTS, '-- Select TPS --', p => `${p} (${SP_NAME[p]})`), lock ? 'disabled' : ''), false)}
     ${label('Rake (source)', select('source', pick('source', sources, '-- Select source --')))}
     ${two(label('Rake receipt date', input('receipt_date', 'date', `max="${spIso()}"`)), label('Time (hh:mm)', input('receipt_time', 'time')))}
+    ${rkFoisList(d).length ? `<div class="note-src" style="margin-top:10px">From FOIS (tap to fill RR number, RR weight and wagons):</div>${rkFoisList(d).map(f => `<button class="btn" data-ract="fois" data-rr="${esc(f.rr_no)}" style="display:block;width:100%;margin:6px 0;padding:8px 10px;text-align:left;line-height:1.45"><div style="color:var(--accent);font-weight:700">RR ${esc(f.rr_no)}${f.rr_date ? ` <span class="muted" style="font-weight:400">· ${esc(f.rr_date)}</span>` : ''}</div><div class="num" style="font-size:12.5px">${f.wagons ? f.wagons + ' wagons' : 'wagons pending'} · ${f.actual_wt ? fmt(f.actual_wt, 1) + ' MT' : 'weight pending'}${f.chargeable_wt ? ' (chargeable ' + fmt(f.chargeable_wt, 1) + ')' : ''}</div>${f.src_short || f.src_name ? `<div style="font-size:12.5px"><b>From:</b> ${esc([f.src_short, f.src_name].filter(Boolean).join(' · '))}${f.src_state ? ` <span class="muted">(${esc(f.src_state)})</span>` : ''}</div>` : ''}${f.consignor_code || f.consignor_name ? `<div style="font-size:12.5px"><b>Consignor:</b> ${esc([f.consignor_code, f.consignor_name].filter(Boolean).join(' · '))}</div>` : ''}<div class="muted" style="font-size:12px">${esc([f.source, f.fnr && 'FNR ' + f.fnr, f.released && 'released'].filter(Boolean).join(' · '))}</div></button>`).join('')}` : (d.id ? '' : `<div class="note-src" style="margin-top:10px">No FOIS receipt found for this station, source and date${(RK.data?.fois || []).length ? '.' : ' yet: FOIS receipts load only after a phone with FOIS access reads the rake list. Type the RR number by hand meanwhile.'}</div>`)}
     ${label('RR Number', input('rr_no', 'text', 'maxlength="30" autocomplete="off" autocapitalize="characters"'))}
     ${note('rrNote', hint.rr)}
     ${label('Wagons (total nos)', input('wagons', 'number', 'inputmode="numeric" step="1" min="1" max="200" placeholder="0"'))}
@@ -183,6 +207,7 @@ document.addEventListener('click', e => {
   const el = e.target.closest('[data-ract]');
   if (!el) return;
   switch (el.dataset.ract) {
+    case 'fois': return rkFoisPick(el.dataset.rr);
     case 'save': return rkSave();
     case 'delete': return rkDelete();
     case 'clear': RK.draft = null; RK.error = ''; RK.note = ''; return kRender();
