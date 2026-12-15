@@ -1,5 +1,5 @@
 // GSECL Connect for the web: start-up and sign-in. The app's own scripts (marked type="text/x-app" by the build)
-// are started only after the person is signed in, the weekly e-mailed code is confirmed and the first password is
+// are started only after the person is signed in, the e-mailed code is confirmed and the first password is
 // replaced, as in the Android app's sign-in screen (LoginActivity).
 (() => {
   'use strict';
@@ -120,7 +120,7 @@
     if (codeStep) $('wlResend').hidden = !(sent && L.method !== 'totp');
     $('wlOtp').placeholder = { totp: '6-digit code from Google Authenticator', sms: '6-digit code from the SMS' }[L.method] || '6-digit code from your e-mail';
     if (L.mode === 'verify') $('wlInfo').textContent = ({ totp: 'Enter the 6-digit code shown for GSECL Connect in Google Authenticator.', sms: 'A 6-digit code is sent by SMS to your registered mobile.' }[L.method]
-      || 'A 6-digit code is e-mailed to your registered e-mail address' + (L.masked ? ' (' + L.masked + ')' : '') + '.') + ' This is asked at every sign-in and once a week on each device.';
+      || 'A 6-digit code is e-mailed to your registered e-mail address' + (L.masked ? ' (' + L.masked + ')' : '') + '.') + ' This is asked at every sign-in.';
   }
 
   function say(t, err) { const m = $('wlMsg'); if (!m) return; m.textContent = t; m.className = 'wl-msg' + (err ? ' wl-err' : ''); m.hidden = !t; }

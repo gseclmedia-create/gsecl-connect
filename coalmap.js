@@ -6,6 +6,7 @@ const KM = {map: null, layer: null, view: null, station: '', busy: false};
 // Leaflet draws with real colour values, so the plant colours are repeated here as hex.
 const KM_COLOR = {UKAI: '#f97316', WTPS: '#3b82f6', GTPS: '#06b6d4', SIKKA: '#4f46e5'};
 const KM_OTHER = '#475569', KM_STABLED = '#e11d48';
+const KM_PLANT = {UKAI: [21.20899, 73.54792], WTPS: [22.86896, 73.35746], GTPS: [23.24927, 72.67048], SIKKA: [22.42362, 69.83066]};
 const kmColor = station => KM_COLOR[station] || KM_OTHER;
 const kmOk = s => s && s.lat !== null && s.lng !== null && s.lat > 5 && s.lat < 38 && s.lng > 66 && s.lng < 99;   // inside India
 
@@ -16,14 +17,30 @@ function kmStations() {
   return by;
 }
 
-/** Where each in-transit rake is: {placed: [{station, rakes}], unplaced: [rakes]}. */
+/** The route station nearest to a rake's distance from the source, for a rake whose own
+    location code cannot be placed. Null when nothing with coordinates is close enough. */
+function kmEstimate(r, p) {
+  const route = kRouteOf(r);
+  if (!route) return null;
+  const total = route[route.length - 1].km;
+  const target = p ? p.station.km
+    : typeof r.rmng_km === 'number' && r.rmng_km > 0 && r.rmng_km <= total * 1.05 ? total - r.rmng_km : null;
+  if (target === null) return null;
+  let best = null;
+  route.filter(kmOk).forEach(s => { if (!best || Math.abs(s.km - target) < Math.abs(best.km - target)) best = s; });
+  return best && Math.abs(best.km - target) <= 150 ? best : null;
+}
+/** Where each in-transit rake is: {placed: [{station, est, rakes}], unplaced: [rakes]}.
+    est = the location code itself is not on the map, so the point comes from the distance left. */
 function kmPlaces() {
   const all = kmStations(), groups = {}, unplaced = [];
   kRakes().filter(r => !kInside(r) && (!KM.station || r.station_to === KM.station)).forEach(r => {
     const p = kProgress(r), code = (/[a-zA-Z]+/.exec(r.current_location || '') || [''])[0].toUpperCase();
-    const at = p && kmOk(p.station) ? p.station : all[code];
+    let at = p && kmOk(p.station) ? p.station : all[code], est = false;
+    if (!at) { at = kmEstimate(r, p); est = true; }
     if (!at) return unplaced.push(r);
-    (groups[at.code] = groups[at.code] || {station: at, rakes: []}).rakes.push(r);
+    const key = (est ? '~' : '') + at.code;
+    (groups[key] = groups[key] || {station: at, est, rakes: []}).rakes.push(r);
   });
   return {placed: Object.values(groups), unplaced};
 }
@@ -45,8 +62,8 @@ function kmInfo() {
   return `<div class="card"><h2>${n} rake${n === 1 ? '' : 's'} on the map ${kMore(K.data.last_sync ? 'synced ' + K.data.last_sync : '')}</h2>
       <div class="keyline" style="margin-top:0">${Object.entries(KM_COLOR).map(([k, c]) => `<span><i style="width:10px;height:10px;border-radius:50%;background:${c}"></i>to ${k}</span>`).join('')}
         <span><i style="width:10px;height:10px;border-radius:50%;background:#fff;border:3px solid ${KM_STABLED};box-sizing:border-box"></i>stabled</span><span><i style="width:10px;height:10px;border-radius:2px;background:var(--ink)"></i>plant</span></div>
-      <div class="note-src">${waiting ? `Reading ${waiting} route${waiting > 1 ? 's' : ''} from the railway… ` : ''}A rake is shown at the station where the railway last confirmed it, not at its exact position between stations. A number means several rakes at one station; touch a marker for the rakes.</div></div>
-    ${unplaced.length ? `<div class="card"><h2>Not on the map (${unplaced.length})</h2><div class="note-src" style="margin:0 0 6px">The railway's reported location for these is not a station on a route read so far.</div>${unplaced.map(r => `<div class="srow" data-kact="rake" data-karg="${r.id}"><div class="top"><span class="nm">${esc(r.rake_name || r.load_name)}</span><span class="vals">${esc(r.station_to)} ›</span></div><div class="vals">${esc([r.station_from && 'from ' + r.station_from, r.current_location && 'reported at ' + r.current_location, r.expected_arrival && 'expected ' + r.expected_arrival].filter(Boolean).join(' · '))}</div></div>`).join('')}</div>` : ''}`;
+      <div class="note-src">${waiting ? `Reading ${waiting} route${waiting > 1 ? 's' : ''} from the railway… ` : ''}A rake is shown at the station where the railway last confirmed it, not at its exact position between stations. A faded dashed marker is an estimate from the distance left, used when that station's position is not known. A number means several rakes at one place; touch a marker for the rakes.</div></div>
+    ${unplaced.length ? `<div class="card"><h2>Not on the map (${unplaced.length})</h2><div class="note-src" style="margin:0 0 6px">Neither the railway's reported location nor the distance left places these on a route read so far.</div>${unplaced.map(r => `<div class="srow" data-kact="rake" data-karg="${r.id}"><div class="top"><span class="nm">${esc(r.rake_name || r.load_name)}</span><span class="vals">${esc(r.station_to)} ›</span></div><div class="vals">${esc([r.station_from && 'from ' + r.station_from, r.current_location && 'reported at ' + r.current_location, typeof r.rmng_km === 'number' && r.rmng_km > 0 && fmt(r.rmng_km) + ' km to go', kEta(r) && 'expected ' + kEta(r).text].filter(Boolean).join(' · '))}</div></div>`).join('')}</div>` : ''}`;
 }
 
 /** Creates the map in the freshly drawn tab (the tab's HTML is rebuilt on every redraw of the Coal view). */
@@ -80,16 +97,23 @@ function kmLayers(fit = false) {
     if (pts.length < 2) return;
     L.polyline(pts, {color: kmColor(r.station_to), weight: 3, opacity: 0.55, interactive: false}).addTo(KM.layer);
     pts.forEach(p => bounds.push(p));
-    // The plant is the end of the route; the siding where loading was done is its start.
-    const inside = kRakes().filter(x => kInside(x) && x.station_to === r.station_to).length;
-    L.marker(pts[pts.length - 1], {interactive: false, icon: L.divIcon({className: '', iconSize: [0, 0], html: `<div class="km-plant">${esc(r.station_to)}${inside ? ` · ${inside} inside` : ''}</div>`})}).addTo(KM.layer);
+    // The siding where loading was done is the route's start.
     L.circleMarker(pts[0], {radius: 4, color: kmColor(r.station_to), weight: 2, fillColor: '#fff', fillOpacity: 1, interactive: false}).addTo(KM.layer);
+  });
+  // Plants sit at their own surveyed positions, whether or not a route to them has been read.
+  Object.entries(KM_PLANT).forEach(([code, at]) => {
+    if (KM.station && KM.station !== code) return;
+    const mine = kRakes().filter(x => x.station_to === code);
+    if (!mine.length) return;
+    const inside = mine.filter(kInside).length;
+    L.marker(at, {interactive: false, icon: L.divIcon({className: '', iconSize: [0, 0], html: `<div class="km-plant">${esc(code)}${inside ? ` · ${inside} inside` : ''}</div>`})}).addTo(KM.layer);
+    bounds.push(at);
   });
   kmPlaces().placed.forEach(g => {
     const dests = [...new Set(g.rakes.map(r => r.station_to))], stabled = g.rakes.some(r => (r.status_code || '').toUpperCase() === 'ST');
-    const html = `<div class="km-dot" style="background:${dests.length === 1 ? kmColor(dests[0]) : KM_OTHER};${stabled ? `border-color:${KM_STABLED}` : ''}">${g.rakes.length > 1 ? g.rakes.length : ''}</div>`;
+    const html = `<div class="km-dot" style="background:${dests.length === 1 ? kmColor(dests[0]) : KM_OTHER};${stabled ? `border-color:${KM_STABLED};` : ''}${g.est ? 'border-style:dashed;opacity:.65' : ''}">${g.rakes.length > 1 ? g.rakes.length : ''}</div>`;
     L.marker([g.station.lat, g.station.lng], {icon: L.divIcon({className: '', iconSize: [26, 26], iconAnchor: [13, 13], html})}).addTo(KM.layer)
-      .bindPopup(`<b>${esc(g.station.name || g.station.code)}</b> (${esc(g.station.code)})` + g.rakes.map(r => `<div class="km-row" data-kmrake="${r.id}"><b>${esc(r.rake_name || r.load_name)}</b> → ${esc(r.station_to)}<br>${esc([r.mapped_consignor, [r.status_code, r.status_time].filter(Boolean).join(' '), r.expected_arrival && 'expected ' + r.expected_arrival].filter(Boolean).join(' · '))}</div>`).join(''), {maxWidth: 260, maxHeight: 240});
+      .bindPopup(`<b>${g.est ? 'Near ' : ''}${esc(g.station.name || g.station.code)}</b> (${esc(g.station.code)})${g.est ? '<br><small>Estimated from the distance left</small>' : ''}` +g.rakes.map(r => `<div class="km-row" data-kmrake="${r.id}"><b>${esc(r.rake_name || r.load_name)}</b> → ${esc(r.station_to)}<br>${esc([r.mapped_consignor, [r.status_code, r.status_time].filter(Boolean).join(' '), kEta(r) && 'expected ' + kEta(r).text].filter(Boolean).join(' · '))}</div>`).join(''), {maxWidth: 260, maxHeight: 240});
     bounds.push([g.station.lat, g.station.lng]);
   });
   // Until the map has been moved by hand it keeps everything in view as routes arrive.
@@ -103,9 +127,10 @@ function kmLayers(fit = false) {
 async function kmWarm() {
   if (KM.busy) return;
   KM.busy = true;
-  const pairs = [...new Set(kRakes().filter(r => !kInside(r) && r.station_from).map(r => r.station_from + '|' + r.station_to))].filter(p => K.routes[p] === undefined);
+  const pairs = [...new Set(kRakes().filter(r => !kInside(r) && r.station_from).map(r => r.station_from + '|' + r.station_to))].filter(p => !K.routes[p]);   // not read yet, or the last try failed
   for (const p of pairs) {
     const [from, to] = p.split('|');
+    delete K.routes[p];
     await kRoute(from, to);
     if (K.tab === 'map' && !K.detail) kmLayers();
   }

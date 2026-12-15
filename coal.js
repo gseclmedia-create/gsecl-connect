@@ -98,7 +98,8 @@ function kProgress(r) {
 
 const kRakes = () => K.data?.rakes || [];
 const kInside = r => r.status === 'Inside';
-const kStations = () => [...new Set(kRakes().map(r => r.station_to).concat((K.data?.indents || []).map(i => i.station_to)))].filter(Boolean).sort();
+// The four coal plants are always listed, so one with no rake on the way shows as zero instead of disappearing.
+const kStations = () => [...new Set(Object.keys(K_STATION_COLOR).concat(kRakes().map(r => r.station_to), (K.data?.indents || []).map(i => i.station_to)))].filter(Boolean).sort();
 /** "03-08-2026 14:20" or "2026-08-03 ..." -> "2026-08-03" */
 function kIso(s) {
   let m = /(\d{2})[-/](\d{2})[-/](\d{4})/.exec(String(s || ''));
@@ -106,6 +107,22 @@ function kIso(s) {
   m = /(\d{4})-(\d{2})-(\d{2})/.exec(String(s || ''));
   return m ? m[0] : '';
 }
+/** Arrival time worked out by the app, used wherever an expected arrival is shown: the time the rake data was read
+ *  plus the remaining km at 15 km/h. The railway's own expected time is not used. Null for a rake already inside,
+ *  or when the remaining distance or the reading time is unknown. */
+const K_KMH = 15;
+function kEta(r) {
+  if (kInside(r)) return null;
+  const km = typeof r.rmng_km === 'number' && r.rmng_km > 0 ? r.rmng_km : (kProgress(r) || {}).remaining;
+  const m = /(\d{1,2})-([A-Za-z]{3})-(\d{4}) (\d{1,2}):(\d{2})/.exec(K.data?.last_sync || '');          // "14-Dec-2026 10:20:00"
+  const mon = m ? K_MON.indexOf(m[2]) : -1;
+  if (mon < 0 || !(km >= 0)) return null;
+  const d = new Date(new Date(+m[3], mon, +m[1], +m[4], +m[5]).getTime() + km / K_KMH * 3600e3), p = n => String(n).padStart(2, '0');
+  return {at: d.getTime(), iso: `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`,
+    text: `${p(d.getDate())}-${p(d.getMonth() + 1)}-${d.getFullYear()} ${p(d.getHours())}:${p(d.getMinutes())}`};
+}
+const kEtaIso = r => (kEta(r) || {}).iso || '';
+const kEtaText = r => kInside(r) ? 'Arrived' : (kEta(r) || {}).text || '';
 const kDay = iso => iso ? `${iso.slice(8, 10)} ${K_MON[+iso.slice(5, 7) - 1]}` : '—';
 const kToday = (offset = 0) => { const d = new Date(); d.setDate(d.getDate() + offset); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; };
 const kBtn = (label, act, arg = '', primary = false) => `<button class="btn" data-kact="${act}" data-karg="${esc(arg)}" style="${primary ? 'background:var(--accent);color:#fff;border-color:var(--accent)' : 'color:var(--accent)'}">${esc(label)}</button>`;
@@ -159,8 +176,8 @@ function kTabSum() {
 function kFiltered() {
   const f = K.f;
   const list = kRakes().filter(r => (!f.station || r.station_to === f.station) && (!f.washery || r.mapped_consignor === f.washery)
-    && (!f.status || r.status === f.status) && (!f.ld || r.loading_date === f.ld) && (!f.ed || kIso(r.expected_arrival) === f.ed));
-  const key = {eta: r => kIso(r.expected_arrival) + (r.expected_arrival || ''), load: r => r.loading_date + (r.loading_time || ''), km: r => r.rmng_km ?? 1e9, name: r => r.rake_name}[f.sort];
+    && (!f.status || r.status === f.status) && (!f.ld || r.loading_date === f.ld) && (!f.ed || kEtaIso(r) === f.ed));
+  const key = {eta: r => kInside(r) ? 0 : (kEta(r) || {}).at ?? Infinity, load: r => r.loading_date + (r.loading_time || ''), km: r => r.rmng_km ?? 1e9, name: r => r.rake_name}[f.sort];
   list.sort((a, b) => { const x = key(a), y = key(b); return (x < y ? -1 : x > y ? 1 : 0) * (f.desc ? -1 : 1); });
   return list;
 }
@@ -168,7 +185,7 @@ function kFiltered() {
 const kRakeCard = r => `<div class="oq" style="--oc:${kInside(r) ? 'var(--run)' : 'var(--rsd)'}" data-kact="rake" data-karg="${r.id}">
   <div class="oq-h"><span class="nm">${esc(r.rake_name || r.load_name || 'Rake')}</span>${kStatus(r)}<span class="cap num">${esc(r.station_to)}</span></div>
   <div class="meta num"><div><span>Consignor</span>${esc(r.mapped_consignor)} <span class="src-tag">${esc(r.consignor_category || '')}</span></div><div><span>From</span>${esc(r.station_from || '—')}</div>
-    <div><span>Loaded</span>${kDay(r.loading_date)}</div><div><span>Expected arrival</span>${esc(r.expected_arrival || '—')}</div>
+    <div><span>Loaded</span>${kDay(r.loading_date)}</div><div><span>Expected arrival</span>${esc(kEtaText(r) || '—')}</div>
     <div><span>Now at</span>${esc(r.current_location || '—')}</div><div><span>Remaining</span>${kInside(r) ? 'Arrived' : r.rmng_km !== null && r.rmng_km !== undefined ? fmt(r.rmng_km) + ' km' : '—'}</div></div>
   ${r.status_code || r.status_time ? `<div class="live">${esc([r.status_code, r.status_time].filter(Boolean).join(' · '))}</div>` : ''}</div>`;
 
@@ -176,7 +193,7 @@ function kTabRakes() {
   const rakes = kRakes(), f = K.f;
   if (!rakes.length) return `<div class="card">${kEmpty('No rakes saved yet. Open Summary and tap “Refresh now”.')}</div>`;
   const uniq = fn => [...new Set(rakes.map(fn).filter(Boolean))].sort();
-  const lds = uniq(r => r.loading_date), eds = uniq(r => kIso(r.expected_arrival)), list = kFiltered();
+  const lds = uniq(r => r.loading_date), eds = uniq(kEtaIso), list = kFiltered();
   return `<div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px">
       ${kSel('station', f.station, 'All stations', kStations())}${kSel('washery', f.washery, 'All washeries', uniq(r => r.mapped_consignor))}
       ${kSel('ld', f.ld, 'Any loading date', lds, lds.map(kDay))}${kSel('ed', f.ed, 'Any expected date', eds, eds.map(kDay))}
@@ -190,14 +207,15 @@ function kTabForecast() {
   const rakes = kRakes(), st = kStations();
   if (!rakes.length) return `<div class="card">${kEmpty('No rakes saved yet.')}</div>`;
   const days = [0, 1, 2, 3, 4, 5].map(kToday);
-  const cell = (s, d) => rakes.filter(r => r.station_to === s && !kInside(r) && kIso(r.expected_arrival) === d).length;
-  const later = s => rakes.filter(r => r.station_to === s && !kInside(r) && !days.includes(kIso(r.expected_arrival))).length;
+  const cell = (s, d) => rakes.filter(r => r.station_to === s && !kInside(r) && kEtaIso(r) === d).length;
+  const later = s => rakes.filter(r => r.station_to === s && !kInside(r) && !days.includes(kEtaIso(r))).length;
+  const none = st.filter(s => !rakes.some(r => r.station_to === s));
   return `<div class="card"><h2>Expected arrivals · next 6 days ${kMore('tap a number to list')}</h2><div style="overflow-x:auto"><table class="dt num">
     <tr><th>Station</th><th>Inside</th>${days.map((d, i) => `<th>${kDay(d)}<br>D+${i}</th>`).join('')}<th>Other</th></tr>
     ${st.map(s => `<tr><td><b>${esc(s)}</b></td><td data-kact="fcin" data-karg="${esc(s)}">${rakes.filter(r => r.station_to === s && kInside(r)).length}</td>
       ${days.map(d => { const n = cell(s, d); return `<td ${n ? `data-kact="fc" data-karg="${esc(s)}|${d}" style="font-weight:700;color:var(--accent)"` : 'class="na"'}>${n || '·'}</td>`; }).join('')}<td>${later(s) || '·'}</td></tr>`).join('')}
     <tr class="hl"><td>Total</td><td>${rakes.filter(kInside).length}</td>${days.map(d => `<td>${st.reduce((t, s) => t + cell(s, d), 0)}</td>`).join('')}<td>${st.reduce((t, s) => t + later(s), 0)}</td></tr></table></div>
-    <div class="note-src">By the railway's expected arrival time for rakes still in transit. “Other” is rakes expected later, already overdue, or with no expected time.</div></div>`;
+    <div class="note-src">Arrival is worked out from the remaining km at ${K_KMH} km/h, counted from the last sync, for rakes still in transit. “Other” is rakes expected later, already overdue, or with no known distance.</div>${none.length ? `<div class="note-src">No rake for ${esc(none.join(', '))} in the latest railway report.</div>` : ''}</div>`;
 }
 
 function kTabIndents() {
@@ -226,7 +244,7 @@ function kTabActivity() {
   const n = (s, t) => ev.filter(e => e.station === s && e.type === t).length;
   const shown = ev.filter(e => !K.actStation || e.station === K.actStation).sort((a, b) => b.at - a.at);
   return `<div class="chips">${[[1, 'Today'], [7, '7 days'], [30, '30 days'], [0, 'All']].map(([d, l]) => `<button class="chip ${K.range === d ? 'on' : ''}" data-kact="range" data-karg="${d}">${l}</button>`).join('')}</div>
-    <div class="card"><h2>By station ${kMore(from ? `${kDay(from)} – ${kDay(to)}` : 'all saved history')}</h2><table class="dt num"><tr><th>Station</th><th>Loaded</th><th>Received</th><th>Released</th><th>Balance</th></tr>
+    <div class="card"><h2>By station ${kMore(from ? `${kDay(from)} – ${kDay(to)}` : 'all saved history')}</h2><table class="dt num"><tr><th>Station</th><th>Loaded</th><th>Received</th><th>Released</th><th>Net change</th></tr>
       ${st.map(s => `<tr data-kact="actst" data-karg="${esc(s)}"><td>${esc(s)}</td><td>${loaded.filter(r => r.station_to === s).length}</td><td>${n(s, 'RECEIVED')}</td><td>${n(s, 'RELEASED')}</td><td>${n(s, 'RECEIVED') - n(s, 'RELEASED')}</td></tr>`).join('')}</table>
       <div class="note-src">Loaded = rakes in the current list loaded in this period. Received / released are detected on this phone between syncs.${K.actStation ? ` Showing ${esc(K.actStation)} below. <a data-kact="actst" data-karg="">Show all</a>` : ''}</div></div>
     <div class="card"><h2>Receipts and releases</h2>${shown.length ? shown.slice(0, 150).map(e => `<div class="nrow"><span class="sd" style="background:${e.type === 'RECEIVED' ? 'var(--run)' : 'var(--planned)'}"></span>
@@ -260,7 +278,7 @@ function kTabRoute() {
 
 /** Route drawn from the stations' real coordinates (no map tiles), with rakes marked on it. */
 function kRouteSvg(stations, marks) {
-  const pts = stations.filter(s => s.lat !== null && s.lng !== null);
+  const pts = stations.filter(s => s.lat != null && s.lng != null);
   if (pts.length < 2) return '';
   const W = 320, H = 200, pad = 16;
   const lats = pts.map(p => p.lat), lngs = pts.map(p => p.lng);
@@ -272,7 +290,7 @@ function kRouteSvg(stations, marks) {
     <polyline points="${pts.map(p => X(p).toFixed(1) + ',' + Y(p).toFixed(1)).join(' ')}" fill="none" style="stroke:var(--accent)" stroke-width="2.5" stroke-linejoin="round" stroke-linecap="round"/>
     <circle cx="${X(first)}" cy="${Y(first)}" r="5" style="fill:var(--card);stroke:var(--accent)" stroke-width="2.5"/><text class="ax" x="${X(first)}" y="${Y(first) - 9}" text-anchor="middle">${esc(first.code)}</text>
     <circle cx="${X(last)}" cy="${Y(last)}" r="5" style="fill:var(--accent)"/><text class="ax" x="${X(last)}" y="${Y(last) - 9}" text-anchor="middle">${esc(last.code)}</text>
-    ${marks.filter(m => m.lat !== null && m.lng !== null).map(m => `<circle cx="${X(m)}" cy="${Y(m)}" r="6" style="fill:var(--forced);stroke:var(--card)" stroke-width="2"/>`).join('')}
+    ${marks.filter(m => m.lat != null && m.lng != null).map(m => `<circle cx="${X(m)}" cy="${Y(m)}" r="6" style="fill:var(--forced);stroke:var(--card)" stroke-width="2"/>`).join('')}
   </svg></div><div class="keyline"><span><i style="width:10px;height:10px;border-radius:50%;background:var(--forced)"></i>Rake position (last confirmed station)</span></div>`;
 }
 
@@ -290,8 +308,8 @@ function kDetailRake(id) {
     ${p ? `<div class="bar" style="margin-top:12px"><div class="f" style="width:${(p.frac * 100).toFixed(1)}%;background:var(--accent)"></div></div>
       <div class="keyline" style="justify-content:space-between"><span>${fmt(p.total - p.remaining)} km done</span><span><b>${fmt(p.remaining)} km</b> to go of ${fmt(p.total)}</span></div>` : ''}
     <div class="oq" style="box-shadow:none;padding:0;margin:12px 0 0;border:0"><div class="meta num">
-      ${row('Now at', p ? `${p.station.name || p.station.code} (${p.station.code})` : r.current_location)}${row('Remaining (railway figure)', kInside(r) ? 'Arrived' : r.rmng_km !== null ? fmt(r.rmng_km) + ' km' : '')}
-      ${row('Expected arrival', r.expected_arrival)}${row('Status', [r.status_code, r.status_time].filter(Boolean).join(' · '))}
+      ${row('Now at', p ? `${p.station.name || p.station.code} (${p.station.code})` : r.current_location)}${row('Remaining (railway figure)', kInside(r) ? 'Arrived' : r.rmng_km !== null && r.rmng_km !== undefined ? fmt(r.rmng_km) + ' km' : '')}
+      ${row(`Expected arrival (at ${K_KMH} km/h)`, kEtaText(r))}${row('Status', [r.status_code, r.status_time].filter(Boolean).join(' · '))}
       ${row('Loaded', [kDay(r.loading_date), r.loading_time].filter(Boolean).join(' · '))}${row('Load name', r.load_name)}
       ${row('Consignor (as reported)', r.raw_consignor)}${row('Consignee', r.consignee)}${row('Commodity', r.commodity)}${row('Wagons', [r.load_type, r.total_units && r.total_units + ' units', r.loaded_empty].filter(Boolean).join(' · '))}
       ${row('Loco', [r.loco_number, r.loco_type].filter(Boolean).join(' · '))}${row('Zone / division', [r.zone, r.division].filter(Boolean).join(' / '))}
@@ -350,9 +368,10 @@ function kList(filter) { K.f = {...K.f, station: '', washery: '', ld: '', ed: ''
 
 /** Looks up the route of every in-transit rake (one request per distinct source/destination), redrawing as they arrive. */
 async function kWarmRoutes() {
-  const pairs = [...new Set(kRakes().filter(r => !kInside(r) && r.station_from).map(r => r.station_from + '|' + r.station_to))].filter(p => K.routes[p] === undefined);
+  const pairs = [...new Set(kRakes().filter(r => !kInside(r) && r.station_from).map(r => r.station_from + '|' + r.station_to))].filter(p => !K.routes[p]);   // never looked up, or failed last time
   for (const p of pairs) {
     const [from, to] = p.split('|');
+    delete K.routes[p];
     await kRoute(from, to);
     if (K.tab === 'route' && !K.detail) kRender();
   }

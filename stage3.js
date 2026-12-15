@@ -68,7 +68,7 @@ if (typeof kTabForecast === 'function') {
     try {
       const rakes = kRakes(), st = kStations();
       if (!rakes.length || typeof vzStack !== 'function') return h;
-      const days = [0, 1, 2, 3, 4, 5].map(kToday), cell = (s, d) => rakes.filter(r => r.station_to === s && !kInside(r) && kIso(r.expected_arrival) === d).length;
+      const days = [0, 1, 2, 3, 4, 5].map(kToday), cell = (s, d) => rakes.filter(r => r.station_to === s && !kInside(r) && kEtaIso(r) === d).length;
       const tot = days.map(d => st.reduce((t, s) => t + cell(s, d), 0));
       return `<div class="card"><h2>Rakes expected per day</h2>${vzCols(days.map((d, i) => ({k: i ? 'D+' + i : 'Today', v: tot[i], c: S3_DAY_COL[i]})), {h: 100})}</div>
         <div class="card"><h2>By station, next 6 days</h2>${vzStack(st.map(s => ({k: s, parts: days.map(d => cell(s, d))})).filter(r => r.parts.some(Boolean)), days.map((d, i) => ({k: i ? 'D+' + i : 'Today', c: S3_DAY_COL[i]})), {empty: 'No rake expected in the next 6 days.'})}</div>` + h;

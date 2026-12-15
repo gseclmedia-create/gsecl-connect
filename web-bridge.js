@@ -57,7 +57,6 @@
   };
 
   // ---------------------------------------------------------------- session
-  const OTP_DAYS = 7;
   // This browser's id: kept in the page storage and in a long-lived cookie, since iOS may clear one of them (an id lost
   // anyway only means signing in again with the password and the e-mailed code; it is not taken as another phone).
   const CK = {
@@ -72,14 +71,14 @@
     return d;
   })();
   const deviceName = (() => { const u = navigator.userAgent; const m = /iPhone|iPad|Android|Macintosh|Windows/.exec(u); return ((m ? (m[0] === 'Macintosh' ? 'Mac' : m[0]) : 'Browser') + ' (web)').slice(0, 60); })();
-  // The sign-in is kept in this browser's encrypted store (SS) for up to a week, like the phone app: the e-mailed code is
-  // asked again after OTP_DAYS (the service checks it too) and the sign-in lapses after 7 days without use. Sign out ends it.
+  // The sign-in is kept in this browser's encrypted store (SS), like the phone app: the e-mailed code is asked at sign-in
+  // only (the service checks it too) and the sign-in lapses after 7 days without use. Sign out ends it.
   const TAB = { get: k => SS.get('sess:' + k), set: (k, v) => SS.set('sess:' + k, v), del: k => SS.del('sess:' + k) };
   const Session = {
     get token() { return TAB.get('token'); },
     get user() { try { return JSON.parse(TAB.get('user') || 'null'); } catch (e) { return null; } },
     get isLoggedIn() { return !!(this.token && this.user); },
-    get otpFresh() { const t = Number(TAB.get('otp_at') || 0); return t > 0 && Date.now() - t < OTP_DAYS * 864e5; },
+    get otpFresh() { return Number(TAB.get('otp_at') || 0) > 0; },
     get mustChange() { return !!(this.user && this.user.must_change_password); },
     signIn(token, user, verified) { TAB.set('token', token); TAB.set('user', JSON.stringify(user)); TAB.set('otp_at', verified ? String(Date.now()) : '0'); },
     renew(t) { if (this.token) TAB.set('token', t); },

@@ -62,11 +62,6 @@ function spHms(hours) {
   const sec = Math.round(Number(hours) * 3600), p = n => String(n).padStart(2, '0');
   return `${p(Math.floor(sec / 3600))}:${p(Math.floor(sec % 3600 / 60))}:${p(sec % 60)}`;
 }
-/** "8", "08:30" or "08:30:00" -> hours; null when it is not a valid duration. */
-function spHours(text) {
-  const m = /^(\d{1,3})(?::([0-5]\d))?(?::([0-5]\d))?$/.exec(String(text).trim());
-  return m ? Math.round((+m[1] + (+m[2] || 0) / 60 + (+m[3] || 0) / 3600) * 1e6) / 1e6 : null;
-}
 const spEmpty = t => `<div class="empty">${esc(t)}</div>`;
 const spMsg = () => (SP.error ? `<div class="alert err"><span>⚠</span><span>${esc(SP.error)}</span></div>` : '')
   + (SP.note ? `<div class="alert" style="background:#dcfce7;color:#166534;border-color:#bbf7d0"><span>✓</span><span>${esc(SP.note)}</span></div>` : '');
@@ -98,7 +93,7 @@ async function spLoad(force = false, quiet = false) {
   } else if (!quiet || !SP.data) {
     SP.error = /unknown action/i.test(r.error) ? 'The GSECL Connect script in the Google Sheet has not been updated yet, so coal stock data is not available. Paste the new Code.gs and deploy a new version.' : r.error;
   } else return;
-  if (quiet && document.activeElement && /^sp_/.test(document.activeElement.id || '')) return;   // typing: show it at the next redraw
+  if (quiet && document.activeElement && /^(sp|rk)_/.test(document.activeElement.id || '')) return;   // typing: show it at the next redraw
   spKeepTyped();
   // an entry form not typed into follows the new copy (an import, or another phone, may have entered that day)
   Object.keys(SP.edit || {}).forEach(k => { const v = SP.edit[k]; if (v && !v.typed && v.date) SP.edit[k] = spStart(k, v.date, v.plant); });
@@ -109,10 +104,9 @@ async function spLoad(force = false, quiet = false) {
 function spKeepTyped() {
   if (!$('sp_date') || !SP.edit[SP.form]) return;
   const v = spRead();
-  if (v.dem_text) { if (v.dem_hrs === '') v.dem_hrs = v.dem_text; delete v.dem_text; }
   // typed = a figure differs from what the form opened with (worked-out fields such as availability do not count)
   const cur = SP.edit[SP.form], same = (x, y) => (x === '' || x === null || x === undefined ? '' : +x) === (y === '' || y === null || y === undefined ? '' : +y) || String(x ?? '') === String(y ?? '');
-  const typed = cur.typed || Object.keys(v).some(k => !['availability_days', 'max_capacity_mt', 'max_capacity_days', 'balance', 'wagon_hr', 'dem_text', 'date', 'plant'].includes(k) && !same(v[k], cur[k]));
+  const typed = cur.typed || Object.keys(v).some(k => !['availability_days', 'max_capacity_mt', 'max_capacity_days', 'date', 'plant'].includes(k) && !same(v[k], cur[k]));
   SP.edit[SP.form] = {...cur, ...v, typed};
 }
 
@@ -179,7 +173,7 @@ function sTabStock() {
     <tr><th>Station</th><th>Prev<br>stock</th><th>Receipt</th><th>Consump.</th><th>End<br>stock</th><th>Avail.</th><th>Rakes<br>req./day</th><th>Rakes<br>recd.</th></tr>
     ${rows.map(r => `<tr><td><b>${esc(r.plant)}</b>${spLignite(r.plant) ? ' <small class="muted">lignite</small>' : ''}</td><td>${spMt(r.prev_stock, 0)}</td><td class="pos">+${spMt(r.receipt, 0)}</td><td style="color:var(--coal)">−${spMt(r.consumption, 0)}</td><td><b>${spMt(r.end_stock, 0)}</b></td><td>${spBadge(r.availability_days || 0)}</td><td><b>${req[r.plant] ? fmt(req[r.plant].rakes_per_day, 1) : '—'}</b></td><td>${spRecdCell(recd(r.plant), req[r.plant])}</td></tr>`).join('')}
     <tr class="hl"><td>GSECL coal</td><td>${spMt(sum('prev_stock'), 0)}</td><td class="pos">+${spMt(sum('receipt'), 0)}</td><td style="color:var(--coal)">−${spMt(sum('consumption'), 0)}</td><td>${spMt(sum('end_stock'), 0)}</td><td>${spBadge(avg)}</td><td>${reqTot ? fmt(reqTot, 1) : '—'}</td><td>${spRecdCell(recdTot, reqTot ? {rakes_per_day: reqTot} : null)}</td></tr></table></div>
-    <div class="note-src">Rakes req./day = rakes needed each day at 85 % PLF (basis in the card below). Rakes recd. = rakes that came inside the station that day in FOIS (rake trend); where FOIS shows none for the day, the Rake Unloading entry from the Google Sheet is used (entered figure in brackets where it differs); red when short of the requirement.${spRakeEv.list ? '' : ' Reading the FOIS events…'}</div>
+    <div class="note-src">Rakes req./day = rakes needed each day at 85 % PLF (basis in the card below). Rakes recd. = rakes received that day: from a plant's first rake in Rake entry onwards, the rakes entered there; before that, FOIS (rake trend), else the old Rake Unloading entry (in brackets where it differs); red when short of the requirement.${spRakeEv.list ? '' : ' Reading the FOIS events…'}</div>
     ${SP.data.plants.filter(p => !rows.some(r => r.plant === p)).length ? `<div class="note-src">No entry for ${SP.data.plants.filter(p => !rows.some(r => r.plant === p)).join(', ')} on this date.</div>` : ''}</div>`;
 
   h += sRakeReq(rows, date);
@@ -373,8 +367,17 @@ function spRakeReq() {
   });
   return out;
 }
-/** Rakes entered as received (Rake Unloading form) at a plant on a date, or null. */
-const spRecdEntered = (plant, date) => { const u = spUnload().find(r => r.plant === plant && r.date === date); return u && u.received !== null && u.received !== undefined ? u.received : null; };
+// From a plant's first rake in Rake entry onwards its unloading rows are worked out
+// from the entries (from_entry); earlier days keep the typed rows and FOIS.
+const spFromEntry = (plant, date) => spUnload().find(r => r.from_entry && r.plant === plant && r.date === date);
+function spDays() {
+  const m = new Map();
+  spAuto().days.forEach(r => m.set(r.date + '|' + r.plant, r));
+  spUnload().filter(r => r.from_entry).forEach(r => m.set(r.date + '|' + r.plant, r));
+  return [...m.values()];
+}
+/** Rakes typed as received (old Rake Unloading form) at a plant on a date, or null. */
+const spRecdEntered = (plant, date) => { const u = spUnload().find(r => !r.from_entry && r.plant === plant && r.date === date); return u && u.received !== null && u.received !== undefined ? u.received : null; };
 /** The first day the FOIS events cover (rake_trend of the last 31 days). */
 const spEvFrom = () => spIso(-30);
 /**
@@ -382,9 +385,12 @@ const spEvFrom = () => spIso(-30);
  * device); the Rake Unloading entry where the FOIS events do not cover the date. {n, src, entered}
  */
 function spRecd(plant, date) {
+  const rk = spFromEntry(plant, date);
+  if (rk) return {n: rk.received, src: 'rake', entered: null};
   const entered = spRecdEntered(plant, date), ev = spRakeEv.list;
   const au = (SP.data?.unload_auto?.days || []).find(r => r.plant === plant && r.date === date);   // the service's FOIS unloading figures first
-  if (au) return {n: au.received, src: 'fois', entered};
+  // A service row with nothing received can mean no FOIS list was shared that day: the entered figure stands then.
+  if (au && (au.received > 0 || entered === null)) return {n: au.received, src: 'fois', entered};
   const covered = !!ev && date >= spEvFrom() && date <= spIso(0);
   const n = covered ? ev.filter(e => e.type === 'RECEIVED' && !e.baseline && e.date === date && (SP_FOIS[e.station] || e.station) === plant).length : null;
   // Nothing available is left out: FOIS when it saw rakes come in; else the entered figure (no FOIS list shared that day,
@@ -416,7 +422,7 @@ function sRakeReq(rows, date) {
     <tr><th>Station</th><th>MW</th><th>Sp. coal<br><small>kg/kWh</small></th><th>Coal/day<br><small>MT</small></th><th>MT/rake</th><th>Rakes/day<br><small>required</small></th><th>Recd/day<br><small>7-day avg</small></th><th>Gap</th></tr>
     ${body}
     <tr class="hl"><td>GSECL</td><td></td><td></td><td>${fmt(tMt, 0)}</td><td></td><td>${fmt(tReq, 1)}</td><td>${anyWeek ? fmt(tWeek, 1) : '—'}</td><td class="${anyWeek ? (tWeek - tReq < -0.05 ? 'neg' : 'pos') : ''}">${anyWeek ? (tWeek - tReq > 0 ? '+' : '') + fmt(tWeek - tReq, 1) : '—'}</td></tr></table></div>
-    <div class="note-src">Coal per day = MW × 24 h × 0.85 × specific coal; rakes per day = coal per day ÷ coal per rake. ${esc(basis)}. Received = rakes that came inside the station in FOIS (rake trend), ${spDay(from)} – ${spDay(date)}; for a day FOIS shows none, the Rake Unloading entry from the Google Sheet.</div></div>`;
+    <div class="note-src">Coal per day = MW × 24 h × 0.85 × specific coal; rakes per day = coal per day ÷ coal per rake. ${esc(basis)}. Received = rakes received, ${spDay(from)} – ${spDay(date)}: from a plant's first rake in Rake entry onwards, the rakes entered there; before that, FOIS (rake trend), else the old Rake Unloading entry.</div></div>`;
 }
 
 /** Lignite stations (no rakes): stock, receipt, consumption and days at 85 % PLF, for the chosen date or the latest entry. */
@@ -441,36 +447,39 @@ function sRakeTrend() {
   const transit = rakes.filter(r => !kInside(r) && plants.includes(SP_FOIS[r.station_to])).length;
   const ev = spRakeEv.list, inPlants = e => plants.includes(SP_FOIS[e.station] || e.station);
   const au = SP.data?.unload_auto?.days || [];
-  const n = (d, type) => { const a = au.filter(r => r.date === d && plants.includes(r.plant)); if (a.length) return a.reduce((t, r) => t + (type === 'RECEIVED' ? r.received : r.released), 0);
+  const n = (d, type) => { const rows = plants.map(p => spFromEntry(p, d) || au.find(r => r.date === d && r.plant === p));
+    if (rows.some(Boolean)) return rows.reduce((t, r) => t + (r ? r[type === 'RECEIVED' ? 'received' : 'released'] || 0 : 0), 0);
     return ev ? ev.filter(e => e.date === d && e.type === type && inPlants(e) && !e.baseline).length : null; };
-  const entered = (d, k) => { const u = spOn(spUnload(), d).filter(r => plants.includes(r.plant)); return u.length ? u.reduce((t, r) => t + (r[k] || 0), 0) : null; };
+  const entered = (d, k) => { const u = spOn(spUnload(), d).filter(r => !r.from_entry && plants.includes(r.plant)); return u.length ? u.reduce((t, r) => t + (r[k] || 0), 0) : null; };
   // FOIS first; the entered figure where FOIS has none for the day (no list shared), so nothing available is left out.
   const cell = (v, alt) => v === null || (!v && alt) ? (alt === null ? (v === null ? '—' : v) : `<span class="muted">${alt}</span>`) : v + (alt !== null && alt !== v ? ` <small class="muted">(${alt})</small>` : '');
   return `<div class="card"><h2>Rake trend · last 7 days <span class="more muted" style="font-weight:500;font-size:11.5px">${plants.join(' + ')}</span></h2>
     <table class="dt num"><tr><th>Date</th><th>Loaded</th><th>Received</th><th>Released</th></tr>
     ${days.map(d => `<tr><td>${spDay(d)}</td><td>${rakes.length ? rakes.filter(r => r.loading_date === d && plants.includes(SP_FOIS[r.station_to])).length : '—'}</td>
       <td>${cell(n(d, 'RECEIVED'), entered(d, 'received'))}</td><td>${cell(n(d, 'RELEASED'), entered(d, 'released'))}</td></tr>`).join('')}</table>
-    <div class="note-src">${rakes.length ? `In transit now: <b>${transit}</b> rakes. ` : ''}Received = rake came inside the station; released = rake that was inside left the FOIS report (from the FOIS lists shared through GSECL Connect, the same on every device). Figures in brackets are the entered ones where they differ.${ev ? '' : ' Reading the FOIS events…'}</div></div>`;
+    <div class="note-src">${rakes.length ? `In transit now: <b>${transit}</b> rakes. ` : ''}From a plant's first rake in Rake entry onwards: received and released by the dates entered there. Before that: received = rake came inside the station, released = rake that was inside left the FOIS report. Figures in brackets are the entered ones where they differ.${ev ? '' : ' Reading the FOIS events…'}</div></div>`;
 }
 
 /** Rake unloading status worked out from FOIS (the service: placement / release of every rake). */
 const spAuto = () => SP.data?.unload_auto || {days: [], rakes: [], basis: null};
 function sUnloadTable() {
   const A = spAuto(), plants = SP.data.unloading_plants;
-  if (!A.days.length) return sUnloadEntered();
-  const dates = [...new Set(A.days.map(r => r.date))].sort();
+  const all = spDays().filter(r => plants.includes(r.plant));
+  if (!all.length) return sUnloadEntered();
+  const dates = [...new Set(all.map(r => r.date))].sort();
   const date = dates.includes(SP.udate) ? SP.udate : dates[dates.length - 1];
-  const row = p => A.days.find(r => r.date === date && r.plant === p) || {};
+  const row = p => all.find(r => r.date === date && r.plant === p) || {};
   const ent = p => spOn(spUnload(), date).find(r => r.plant === p);
   const tot = k => plants.reduce((t, p) => t + (row(p)[k] || 0), 0);
   const hm = h => (h === null || h === undefined ? '—' : spHms(h).slice(0, -3));
-  const withEnt = (p, k, v) => { const e = ent(p); return e && e[k] !== null && e[k] !== undefined && Math.round(e[k]) !== Math.round(v || 0) ? ` <small class="muted">(entered ${fmt(e[k])})</small>` : ''; };
+  const ep = plants.filter(p => row(p).from_entry);
+  const withEnt = (p, k, v) => { const e = ep.includes(p) ? null : ent(p); return e && e[k] !== null && e[k] !== undefined && Math.round(e[k]) !== Math.round(v || 0) ? ` <small class="muted">(entered ${fmt(e[k])})</small>` : ''; };
   const line = (label, k, f = v => fmt(v), total = true, entK) => `<tr><td>${label}</td>${plants.map(p => `<td>${row(p)[k] === undefined || row(p)[k] === null ? '—' : f(row(p)[k])}${entK ? withEnt(p, entK, row(p)[k]) : ''}</td>`).join('')}<td><b>${total ? f(tot(k)) : ''}</b></td></tr>`;
-  const b = A.basis || {}, est = tot('wagons_est');
-  const rakes = A.rakes.filter(r => plants.includes(r.plant) && (r.placed_date === date || r.released_date === date || (r.placed_date < date && (r.inside || r.released_date > date))));
+  const b = SP.data.unload_basis || A.basis || {}, est = tot('wagons_est');
+  const rakes = [...(SP.data.unload_rakes || []).filter(r => ep.includes(r.plant)), ...A.rakes.filter(r => !ep.includes(r.plant))].filter(r => plants.includes(r.plant) && (r.placed_date === date || r.released_date === date || (r.placed_date < date && (r.inside || r.released_date > date))));
   const free = b.free_hours || 7;
   const week = dates.slice(-7).reverse();
-  return `<div class="card"><h2>Rake unloading status <span class="more muted" style="font-weight:500;font-size:11.5px">from FOIS · ${spDate(date)}</span></h2>
+  return `<div class="card"><h2>Rake unloading status <span class="more muted" style="font-weight:500;font-size:11.5px">${!ep.length ? 'from FOIS' : ep.length === plants.length ? 'from Rake entry' : `${ep.join(', ')} from Rake entry · others from FOIS`} · ${spDate(date)}</span></h2>
     <div class="chips" style="margin-bottom:8px">${dates.slice(-7).map(d => `<button class="chip ${d === date ? 'on' : ''}" data-sact="uday" data-sarg="${d}">${spDay(d)}</button>`).join('')}</div>
     <div style="overflow-x:auto"><table class="dt num">
     <tr><th>Metric</th>${plants.map(p => `<th>${p}</th>`).join('')}<th>GSECL</th></tr>
@@ -479,22 +488,22 @@ function sUnloadTable() {
     ${line('Detention (hh:mm)', 'detention_hrs', hm)}${line('Avg. detention / rake', 'detention_avg', hm, false)}
     ${line('Demurrage (hh:mm)', 'dem_hrs', hm)}${line('Demurrage wagon-hours', 'dem_wagon_hrs', v => fmt(v, 1))}${line('Demurrage charge (₹, est.)', 'dem_charge', v => '₹' + fmt(v))}
     </table></div>
-    <div class="note-src">Received = rake came inside the station in FOIS (placement time: the FOIS status time, else when it was first seen inside); released = it left the FOIS report. Detention = placement to release of the rakes released that day; demurrage = detention beyond ${fmt(free)} h free time; wagon-hours = demurrage hours × wagons; charge at ₹${fmt(b.rate || 150)} per wagon-hour (AppSettings RAKE_FREE_HOURS, DEMURRAGE_RATE).${est ? ` ${est} rake${est > 1 ? 's' : ''} without a FOIS wagon count taken as ${b.wagons_default || 58} wagons.` : ''} Figures typed in the form are shown in brackets where they differ.${A.from ? ` FOIS tracking from ${spDate(A.from)}.` : ''}</div></div>
+    <div class="note-src">${ep.length ? `${ep.length === plants.length ? '' : ep.join(', ') + ': '}received = the rake's receipt date and time in Rake entry; released = its release date and time there. ` : ''}${ep.length === plants.length ? '' : `${ep.length ? 'Others: ' : ''}Received = rake came inside the station in FOIS (placement time: the FOIS status time, else when it was first seen inside); released = it left the FOIS report.`} Detention = placement to release of the rakes released that day; demurrage = detention beyond ${fmt(free)} h free time; wagon-hours = demurrage hours × wagons; charge at ₹${fmt(b.rate || 150)} per wagon-hour (AppSettings RAKE_FREE_HOURS, DEMURRAGE_RATE).${est ? ` ${est} rake${est > 1 ? 's' : ''} without a FOIS wagon count taken as ${b.wagons_default || 58} wagons.` : ''}${ep.length === plants.length ? '' : ' Figures typed earlier in the old form are shown in brackets where they differ.'}${A.from && ep.length < plants.length ? ` FOIS tracking from ${spDate(A.from)}.` : ''}</div></div>
   <div class="card"><h2>Rakes on ${spDate(date)} <span class="more muted" style="font-weight:500;font-size:11.5px">${rakes.length}</span></h2>
     ${rakes.length ? `<div style="overflow-x:auto"><table class="dt num"><tr><th>Rake</th><th>Plant</th><th>Placed</th><th>Released</th><th>Detention</th><th>Demurrage</th><th>Wagons</th></tr>
       ${rakes.map(r => { const dem = Math.max(0, r.hrs - free); return `<tr><td style="text-align:left">${esc(r.rake)}<br><small class="muted">${esc([r.consignor, r.from].filter(Boolean).join(' · '))}</small></td><td>${esc(r.plant)}</td>
-        <td>${esc(r.placed)}${r.placed_src === 'fois' ? '' : ' <small class="muted">seen</small>'}</td><td>${r.inside ? '<span class="muted">inside</span>' : esc(r.released)}</td>
+        <td>${esc(r.placed)}${r.placed_src === 'fois' || r.placed_src === 'entry' ? '' : ' <small class="muted">seen</small>'}</td><td>${r.inside ? '<span class="muted">inside</span>' : esc(r.released)}</td>
         <td>${hm(r.hrs)}${r.inside ? ' <small class="muted">so far</small>' : ''}</td><td class="${dem > 0 ? 'neg' : ''}">${dem > 0 ? hm(dem) : '—'}</td><td>${r.wagons ? fmt(r.wagons) : '<span class="muted">' + (b.wagons_default || 58) + '*</span>'}</td></tr>`; }).join('')}</table></div>` : spEmpty('No rake placed or released on this day.')}</div>
   <div class="card"><h2>Unloading · last ${week.length} days <span class="more muted" style="font-weight:500;font-size:11.5px">${plants.join(' + ')}</span></h2><div style="overflow-x:auto"><table class="dt num">
     <tr><th>Date</th><th>Recd</th><th>Rel.</th><th>Bal.</th><th>Wagons</th><th>Demurrage<br><small>wagon-h</small></th><th>Charge<br><small>₹ est.</small></th></tr>
-    ${week.map(d => { const r = A.days.filter(x => x.date === d && plants.includes(x.plant)), t = k => r.reduce((a, x) => a + (x[k] || 0), 0);
+    ${week.map(d => { const r = all.filter(x => x.date === d && plants.includes(x.plant)), t = k => r.reduce((a, x) => a + (x[k] || 0), 0);
       return `<tr data-sact="uday" data-sarg="${d}" style="cursor:pointer"><td>${spDay(d)}</td><td>${fmt(t('received'))}</td><td>${fmt(t('released'))}</td><td>${fmt(t('balance'))}</td><td>${fmt(t('wagons'))}</td><td class="${t('dem_wagon_hrs') > 0 ? 'neg' : ''}">${fmt(t('dem_wagon_hrs'), 1)}</td><td>${fmt(t('dem_charge'))}</td></tr>`; }).join('')}</table></div></div>`;
 }
 /** Before FOIS tracking (or an older service): the figures typed in the form. */
 function sUnloadEntered() {
   const plants = SP.data.unloading_plants, dates = [...new Set(spUnload().map(r => r.date))].sort();
   const date = dates[dates.length - 1];
-  if (!date) return `<div class="card"><h2>Rake unloading status</h2>${spEmpty('No FOIS rake data has been shared yet, and nothing has been entered.')}</div>`;
+  if (!date) return `<div class="card"><h2>Rake unloading status</h2>${spEmpty('No rake has been entered in Rake entry and no FOIS rake data has been shared yet.')}</div>`;
   const row = p => spOn(spUnload(), date).find(r => r.plant === p) || {};
   const line = (label, k, d = 0) => `<tr><td>${label}</td>${plants.map(p => `<td>${row(p)[k] === undefined || row(p)[k] === null ? '—' : fmt(row(p)[k], d)}</td>`).join('')}</tr>`;
   return `<div class="card"><h2>Rake unloading status <span class="more muted" style="font-weight:500;font-size:11.5px">entered · ${spDate(date)}</span></h2><div style="overflow-x:auto"><table class="dt num">
@@ -508,80 +517,106 @@ function sFois() {
   const cols = ['UTPS', 'GTPS', 'WTPS'], rakes = kRakes().filter(r => cols.includes(SP_FOIS[r.station_to]));
   if (!rakes.length) return `<div class="card"><h2>Railway pipeline (FOIS)</h2>${spEmpty('No rake data on this phone yet. Open the Summary tab and tap “Refresh now”.')}</div>`;
   const n = (c, f) => rakes.filter(r => SP_FOIS[r.station_to] === c && f(r)).length;
-  const kIsoDate = r => { const m = /(\d{2})[-/](\d{2})[-/](\d{4})/.exec(r.expected_arrival || ''); return m ? `${m[3]}-${m[2]}-${m[1]}` : (/(\d{4}-\d{2}-\d{2})/.exec(r.expected_arrival || '') || [''])[0]; };
   const tr = (label, f, cls = '') => `<tr class="${cls}"><td>${label}</td>${cols.map(c => `<td>${n(c, f)}</td>`).join('')}<td><b>${cols.reduce((t, c) => t + n(c, f), 0)}</b></td></tr>`;
   return `<div class="card"><h2>Railway pipeline (FOIS) <span class="more" data-sact="tab" data-sarg="rakes">Rake list ›</span></h2><table class="dt num">
       <tr><th>Status</th>${cols.map(c => `<th>${c}</th>`).join('')}<th>GSECL</th></tr>
       ${tr('Inside station', kInside)}${tr('In pipeline', r => !kInside(r))}${tr('Total', () => true, 'hl')}</table></div>
     <div class="card"><h2>5-day pipeline forecast <span class="more" data-sact="tab" data-sarg="fc">Matrix ›</span></h2><table class="dt num">
       <tr><th>Day</th>${cols.map(c => `<th>${c}</th>`).join('')}<th>GSECL</th></tr>
-      ${[0, 1, 2, 3, 4].map(i => tr(`${spDay(spIso(i))} <span class="muted">D+${i}</span>`, r => !kInside(r) && kIsoDate(r) === spIso(i))).join('')}</table>
-      <div class="note-src">Expected arrivals of rakes in transit, from the railway data last synced ${esc(K.data?.last_sync || '—')}.</div></div>`;
+      ${[0, 1, 2, 3, 4].map(i => tr(`${spDay(spIso(i))} <span class="muted">D+${i}</span>`, r => !kInside(r) && kEtaIso(r) === spIso(i))).join('')}</table>
+      <div class="note-src">Arrival of rakes in transit, worked out from the remaining km at ${K_KMH} km/h, counted from the railway data last synced ${esc(K.data?.last_sync || '—')}.</div></div>`;
 }
 
 // ---------------------------------------------------------------- Entry tab (the two forms)
 
 const SP_STOCK_FIELDS = [['prev_stock', 'Previous Day Stock (MT)', '0.01'], ['receipt', 'Coal Receipt (MT)', '0.01'], ['consumption', 'Coal Consumption (MT)', '0.01'],
   ['end_stock', 'End of Day Stock (MT) (Auto-calc)', '0.01'], ['availability_days', 'Stock Availability (Days)', '0.0001'], ['max_capacity_mt', 'Max Capacity Limit (MT)', '0.01'], ['max_capacity_days', 'Max Storage Capacity (Days)', '1']];
-const SP_UNLOAD_FIELDS = [['pre_day_bal', 'Pre. Day Balance (nos)', '1'], ['received', 'Rakes Received (nos)', '1'], ['released', 'Rakes Released (nos)', '1'], ['balance', 'Balance (nos) (Auto-calc)', '1'],
-  ['dem_hrs', 'Demurrage (hrs)', '0.01'], ['wagons', 'Wagons Placed (nos)', '1'], ['wagon_hr', 'Wagon / Hr (Auto-calc)', '0.0001']];
-
-/** Values the form opens with: the saved entry for that date and plant, else carried forward from the previous entry. */
 function spStart(kind, date, plant) {
-  const rows = kind === 'stock' ? spStock() : spUnload();
+  const rows = spStock();
   const cur = rows.find(r => r.date === date && r.plant === plant), prev = plant ? spPrevOf(rows, plant, date) : null;
   if (cur) return {...cur, existing: true};
-  if (kind === 'stock') return {date, plant, prev_stock: prev?.end_stock ?? '', max_capacity_mt: prev?.max_capacity_mt ?? '', max_capacity_days: prev?.max_capacity_days ?? '', carried: !!prev};
-  const a = spAuto().days.find(r => r.date === date && r.plant === plant);
-  if (a) return {date, plant, pre_day_bal: a.pre_day_bal, received: a.received, released: a.released, balance: a.balance, wagons: a.wagons, dem_hrs: a.dem_hrs,
-    wagon_hr: Math.round(a.wagons / 24 * 10000) / 10000, detention_time: spHms(a.detention_hrs || 0), fois: true};
-  return {date, plant, pre_day_bal: prev?.balance ?? '', detention_time: '', carried: !!prev};
+  return {date, plant, prev_stock: prev?.end_stock ?? '', max_capacity_mt: prev?.max_capacity_mt ?? '', max_capacity_days: prev?.max_capacity_days ?? '', carried: !!prev};
 }
 
 function sTabEntry() {
   if (!SP.data && !SP.busy && !SP.error) { spLoad(); return '<div class="sk" style="height:120px"></div>'; }
   if (!SP.data) return spMsg();
   if (!SP.data.can_edit) return `<div class="card">${spEmpty('You have not been given permission to enter coal data.')}</div>`;
-  const kind = SP.form, plants = kind === 'stock' ? SP.data.plants : SP.data.unloading_plants, lock = SP.data.lock;
+  const seg = `<div class="seg" style="margin-bottom:10px;padding:3px">${[['stock', 'Coal / lignite stock'], ['unload', 'Rake unloading status'], ['rake', 'Rake entry']]
+    .map(([k, label]) => `<button class="${SP.form === k ? 'on' : ''}" data-sact="form" data-sarg="${k}" style="padding:8px 4px;font-size:12.5px">${label}</button>`).join('')}</div>`;
+  if (SP.form === 'rake') return seg + sRakeEntry();
+  if (SP.form === 'unload') return seg + spMsg() + spSyncLine()
+    + `<div class="card"><div class="note-src">Rake unloading status is not typed any more: it is worked out from each rake's receipt and release in Rake entry. Until a plant's first rake is entered, FOIS figures are shown for it. ${spBtn('Rake entry', 'form', 'rake')}</div></div>` + sUnloadTable();
+  const kind = SP.form, plants = SP.data.plants, lock = SP.data.lock;   // 'stock': the only typed form besides Rake entry
   if (!SP.edit[kind]) SP.edit[kind] = spStart(kind, spIso(), lock && plants.includes(lock) ? lock : '');
-  const v = SP.edit[kind], master = (kind === 'stock' && SP.data.master && SP.data.master[v.plant]) || {};
+  const v = SP.edit[kind], master = (SP.data.master && SP.data.master[v.plant]) || {};
   // Storage capacity is fixed per station and availability follows from the end stock, so they are not typed.
   const fixed = k => (k === 'availability_days' && !!master.mt_per_day) || (k === 'max_capacity_mt' && !!master.max_capacity_mt) || (k === 'max_capacity_days' && !!master.max_capacity_days);
   const val = k => (k === 'max_capacity_mt' && master.max_capacity_mt) || (k === 'max_capacity_days' && master.max_capacity_days) || (v[k] === null || v[k] === undefined ? '' : v[k]);
   const num = ([k, label, step]) => { const auto = /Auto-calc/.test(label) || fixed(k); return `<label style="display:block;font-size:12px;color:var(--muted);margin-top:10px">${esc(label.replace(' (Auto-calc)', ''))}${auto ? ' <span style="color:var(--accent)">(auto-calc)</span>' : ''}
-    <input class="search" id="sp_${k}" type="number" inputmode="decimal" step="${step}" min="0" value="${esc(val(k))}" placeholder="${step === '1' ? '0' : (0).toFixed(step.length - 2)}" ${k === 'balance' || k === 'wagon_hr' || fixed(k) ? 'readonly' : ''} style="margin:4px 0 0">${fixed(k) ? `<span style="display:block;margin-top:2px">${k === 'availability_days' ? 'End stock ÷ ' + fmt(master.mt_per_day, 1) + ' MT/day (' + fmt(master.capacity_mw) + ' MW × 24 h × ' + fmt(master.plf * 100) + '% PLF × ' + master.coal_kg_per_kwh + ' kg/kWh)' : 'Fixed for this station'}</span>` : ''}</label>`; };
-  const lig = kind === 'stock' && master.fuel === 'Lignite';
-  const fields = (kind === 'stock' ? SP_STOCK_FIELDS : SP_UNLOAD_FIELDS).map(f => (lig ? [f[0], f[1].replace('Coal ', 'Lignite ') + (/^max_capacity/.test(f[0]) ? ' (optional)' : ''), f[2]] : f));
+    <input class="search" id="sp_${k}" type="number" inputmode="decimal" step="${step}" min="0" value="${esc(val(k))}" placeholder="${step === '1' ? '0' : (0).toFixed(step.length - 2)}" ${fixed(k) ? 'readonly' : ''} style="margin:4px 0 0">${fixed(k) ? `<span style="display:block;margin-top:2px">${k === 'availability_days' ? 'End stock ÷ ' + fmt(master.mt_per_day, 1) + ' MT/day (' + fmt(master.capacity_mw) + ' MW × 24 h × ' + fmt(master.plf * 100) + '% PLF × ' + master.coal_kg_per_kwh + ' kg/kWh)' : 'Fixed for this station'}</span>` : ''}</label>`; };
+  const lig = master.fuel === 'Lignite';
+  const fields = SP_STOCK_FIELDS.map(f => (lig ? [f[0], f[1].replace('Coal ', 'Lignite ') + (/^max_capacity/.test(f[0]) ? ' (optional)' : ''), f[2]] : f));
   const cant = lock && !plants.includes(lock);
-  let h = `<div class="seg two" style="margin-bottom:10px;padding:3px"><button class="${kind === 'stock' ? 'on' : ''}" data-sact="form" data-sarg="stock" style="padding:8px">Coal / lignite stock</button><button class="${kind === 'unload' ? 'on' : ''}" data-sact="form" data-sarg="unload" style="padding:8px">Rake unloading status</button></div>`
-    + spMsg() + spSyncLine();
-  if (cant) return h + `<div class="card">${spEmpty(`Rake unloading status is entered for ${plants.join(', ')} only; your station is ${lock}.`)}</div>`;
-  h += `<div class="card"><h2>${kind === 'stock' ? (lig ? 'Lignite Stock Position Form' : 'Coal / Lignite Stock Position Form') : 'Rake Unloading Status Form'}</h2>
-    ${kind === 'unload' && v.fois && !v.existing ? '<div class="note-src" style="margin-bottom:6px">Opened with the figures worked out from FOIS for this day; correct them if needed and save.</div>' : ''}
+  let h = seg + spMsg() + spSyncLine();
+  if (cant) return h + `<div class="card">${spEmpty(`Coal stock is entered for ${plants.join(', ')} only; your station is ${lock}.`)}</div>`;
+  h += `<div class="card"><h2>${lig ? 'Lignite Stock Position Form' : 'Coal / Lignite Stock Position Form'}</h2>
     <label style="display:block;font-size:12px;color:var(--muted)">Select Date<input class="search" id="sp_date" type="date" value="${esc(v.date)}" max="${spIso()}" style="margin:4px 0 0"></label>
     <label style="display:block;font-size:12px;color:var(--muted);margin-top:10px">Power Plant<select class="search" id="sp_plant" ${lock ? 'disabled' : ''} style="margin:4px 0 0"><option value="">-- Select Plant --</option>${plants.map(p => `<option value="${p}" ${v.plant === p ? 'selected' : ''}>${p} (${SP_NAME[p]})</option>`).join('')}</select></label>
     <div class="note-src" id="sp_state" style="margin-top:6px">${v.existing ? 'An entry already exists for this date and plant; saving will replace it.' : v.carried ? 'Opening figures are carried forward from the previous entry of this plant.' : ''}</div>
-    ${fields.map(f => f[0] !== 'dem_hrs' ? num(f) : `<label style="display:block;font-size:12px;color:var(--muted);margin-top:10px">Demurrage (HH:MM:SS)
-        <input class="search" id="sp_dem_hrs" type="text" inputmode="numeric" maxlength="9" placeholder="00:00:00" value="${esc(typeof v.dem_hrs === 'string' && v.dem_hrs.includes(':') ? v.dem_hrs : spHms(v.dem_hrs))}" style="margin:4px 0 0">
-        <span style="display:block;margin-top:2px">Type the digits only, e.g. 023000 for 2 h 30 min.</span></label>`).join('')}
-    ${kind === 'stock' ? '<div class="note-src" id="sp_hint"></div>'
-      : `<label style="display:block;font-size:12px;color:var(--muted);margin-top:10px">Detention Time (HH:MM:SS)<input class="search" id="sp_detention_time" type="text" inputmode="numeric" maxlength="9" placeholder="08:30:00" value="${esc(val('detention_time'))}" style="margin:4px 0 0">
-        <span style="display:block;margin-top:2px">Type the digits only, e.g. 083000; the colons are added for you.</span></label>`}
+    ${fields.map(num).join('')}
+    ${spWagonsField(v, lig)}
+    <div class="note-src" id="sp_hint"></div>
     <div>${spBtn(SP.saving ? 'Saving…' : 'Save', 'save', '', true)} ${spBtn('Clear', 'clear')}</div></div>`;
 
-  const past = (kind === 'stock' ? spStock() : spUnload()).filter(r => !lock || r.plant === lock).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.plant.localeCompare(b.plant))).slice(0, 20);
+  const past = spStock().filter(r => !lock || r.plant === lock).sort((a, b) => (a.date < b.date ? 1 : a.date > b.date ? -1 : a.plant.localeCompare(b.plant))).slice(0, 20);
   h += `<div class="card"><h2>Past entries <span class="more muted" style="font-weight:500;font-size:11.5px">tap to correct</span></h2>${past.length ? `<div style="overflow-x:auto"><table class="dt num">
-    ${kind === 'stock' ? '<tr><th>Date</th><th>Plant</th><th>Receipt</th><th>Consumption</th><th>End stock</th><th>Days</th></tr>' : '<tr><th>Date</th><th>Plant</th><th>Received</th><th>Released</th><th>Balance</th><th>Detention</th></tr>'}
-    ${past.map(r => `<tr data-sact="edit" data-sarg="${r.date}|${r.plant}"><td>${spDay(r.date)}</td><td>${r.plant}</td>${kind === 'stock'
-      ? `<td>${spMt(r.receipt, 0)}</td><td>${spMt(r.consumption, 0)}</td><td>${spMt(r.end_stock, 0)}</td><td>${fmt(r.availability_days || 0, 1)}</td>`
-      : `<td>${fmt(r.received)}</td><td>${fmt(r.released)}</td><td>${fmt(r.balance)}</td><td>${esc(r.detention_time || '—')}</td>`}</tr>`).join('')}</table></div>` : spEmpty('Nothing entered yet.')}</div>`;
+    <tr><th>Date</th><th>Plant</th><th>Receipt</th><th>Consumption</th><th>End stock</th><th>Days</th><th>Wagons</th></tr>
+    ${past.map(r => `<tr data-sact="edit" data-sarg="${r.date}|${r.plant}"><td>${spDay(r.date)}</td><td>${r.plant}</td><td>${spMt(r.receipt, 0)}</td><td>${spMt(r.consumption, 0)}</td><td>${spMt(r.end_stock, 0)}</td><td>${fmt(r.availability_days || 0, 1)}</td><td>${r.wagons_unloaded === null || r.wagons_unloaded === undefined || r.wagons_unloaded === '' ? '—' : fmt(r.wagons_unloaded, 0)}</td></tr>`).join('')}</table></div>` : spEmpty('Nothing entered yet.')}</div>`;
+  h += spXlCard();
   return h;
+}
+
+/** Typed by hand: in 24 hours a rake may be unloaded only in part, so it cannot be worked out from rake releases. */
+function spWagonsField(v, lig) {
+  if (lig || !v.plant || !(SP.data.rake_plants || ['WTPS', 'GTPS', 'STPS', 'UTPS']).includes(v.plant)) return '';
+  return `<label style="display:block;font-size:12px;color:var(--muted);margin-top:10px">Total wagons unloaded (last 24 hrs)
+    <input class="search" id="sp_wagons_unloaded" type="number" inputmode="numeric" step="1" min="0" value="${esc(v.wagons_unloaded ?? '')}" placeholder="0" style="margin:4px 0 0"></label>`;
+}
+
+function spXlCard() {
+  const f = SP.xlFrom || spIso().slice(0, 8) + '01', t = SP.xlTo || spIso();
+  const date = (id, label, v) => `<label style="display:block;font-size:12px;color:var(--muted)">${label}<input type="date" class="search" id="${id}" value="${v}" max="${spIso()}" style="margin:4px 0 0"></label>`;
+  return `<div class="card"><h2>Stock, receipt &amp; consumption report</h2>
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px">${date('spXlF', 'From', f)}${date('spXlT', 'To', t)}</div>
+    <div>${spBtn(SP.xlBusy ? 'Preparing…' : 'Export to Excel', 'stockxl')}</div></div>`;
+}
+
+async function spExportStock() {
+  if (SP.xlBusy) return;
+  const from = SP.xlFrom || spIso().slice(0, 8) + '01', to = SP.xlTo || spIso();
+  if (from > to) return alert('Choose a start date before the end date.');
+  SP.xlBusy = true; kRender();
+  const need = Math.ceil((Date.now() - new Date(from + 'T00:00:00').getTime()) / 864e5) + 1;
+  const r = await conCall('coal_data', {days: Math.min(400, Math.max(7, need))});
+  SP.xlBusy = false; kRender();
+  if (!r.ok) return alert(r.error || 'The figures could not be read.');
+  const lock = r.data.lock;
+  const rows = (r.data.stock || []).filter(x => x.date >= from && x.date <= to && (!lock || x.plant === lock))
+    .sort((a, b) => a.date.localeCompare(b.date) || a.plant.localeCompare(b.plant));
+  if (!rows.length) return alert('No coal stock entries in this period.');
+  if (need > 400) alert('Only the last 400 days can be exported; earlier dates are left out.');
+  const num = v => (v === '' || v === null || v === undefined || !isFinite(Number(v)) ? '' : Number(v));
+  const head = ['Date', 'Power plant', 'Previous stock MT', 'Receipt MT', 'Consumption MT', 'End stock MT', 'Availability days', 'Max capacity MT', 'Max capacity days', 'Wagons unloaded'];
+  const body = rows.map(x => [x.date.split('-').reverse().join('-'), x.plant, num(x.prev_stock), num(x.receipt), num(x.consumption), num(x.end_stock),
+      num(x.availability_days), num(x.max_capacity_mt), num(x.max_capacity_days), num(x.wagons_unloaded)]);
+  xlsxSave(`Coal_stock_${from}_to_${to}`, [{name: 'Coal stock', rows: [head, ...body]}]);
 }
 
 /** Live arithmetic while typing, without redrawing the form (so the keyboard stays up). */
 function spCalc(changed) {
   const n = id => { const el = $('sp_' + id); return el && el.value !== '' ? parseFloat(el.value) || 0 : 0; };
-  if (SP.form === 'stock') {
+  {
     // End of day stock = previous day stock + receipt - consumption (may be overwritten with a measured figure).
     if (['prev_stock', 'receipt', 'consumption'].includes(changed)) $('sp_end_stock').value = (n('prev_stock') + n('receipt') - n('consumption')).toFixed(2);
     const end = n('end_stock'), con = n('consumption'), cap = n('max_capacity_mt'), hint = $('sp_hint');
@@ -590,45 +625,38 @@ function spCalc(changed) {
     if (m.mt_per_day) $('sp_availability_days').value = (end / m.mt_per_day).toFixed(4);
     if (hint) hint.innerHTML = [m.mt_per_day ? '' : (con > 0 ? `At today's consumption this stock lasts <b>${fmt(end / con, 1)} days</b> (for reference). This station's capacity figures are not set yet, so enter availability and capacity here; an administrator can fix them in the CoalPlants tab of the sheet.` : ''),
       cap > 0 ? `Stock is <b>${fmt(end / cap * 100, 0)}%</b> of the capacity limit.` : '', end < 0 ? '<span class="neg">End stock is negative — check the figures.</span>' : ''].filter(Boolean).join(' ');
-  } else {
-    $('sp_balance').value = n('pre_day_bal') + n('received') - n('released');        // balance = previous + received - released
-    $('sp_wagon_hr').value = (n('wagons') / 24).toFixed(4);                          // wagons per hour over the day
   }
 }
 
 function spRead() {
-  const kind = SP.form, v = {date: $('sp_date').value, plant: $('sp_plant').value || SP.data.lock || ''};
-  (kind === 'stock' ? SP_STOCK_FIELDS : SP_UNLOAD_FIELDS).forEach(([k]) => { v[k] = $('sp_' + k).value; });
-  if (kind === 'unload') {
-    v.dem_text = $('sp_dem_hrs').value.trim() || '00:00:00';
-    const h = spHours(v.dem_text);
-    v.dem_hrs = h === null ? '' : h;
-    const t = $('sp_detention_time').value.trim();
-    v.detention_time = /^\d{1,3}:\d{2}$/.test(t) ? t + ':00' : /^\d{1,2}$/.test(t) ? t.padStart(2, '0') + ':00:00' : t;
-  }
+  const v = {date: $('sp_date').value, plant: $('sp_plant').value || SP.data.lock || ''};
+  SP_STOCK_FIELDS.forEach(([k]) => { v[k] = $('sp_' + k).value; });
+  if ($('sp_wagons_unloaded')) v.wagons_unloaded = $('sp_wagons_unloaded').value;   // sent only where the form asks for it
   return v;
 }
 
 async function spSave() {
   if (SP.saving) return;
   const kind = SP.form, v = spRead();
-  SP.edit[kind] = {...SP.edit[kind], ...v, ...(v.dem_text ? {dem_hrs: v.dem_hrs === '' ? v.dem_text : v.dem_hrs} : {})};
-  delete v.dem_text;
+  SP.edit[kind] = {...SP.edit[kind], ...v};
   SP.note = '';
-  const ligSave = kind === 'stock' && spLignite(v.plant);
-  const need = kind === 'stock' ? ['prev_stock', 'receipt', 'consumption', 'availability_days', 'max_capacity_mt', 'max_capacity_days'].filter(k => $('sp_' + k) && !$('sp_' + k).readOnly && !(ligSave && /^max_capacity/.test(k))) : ['pre_day_bal', 'received', 'released', 'dem_hrs', 'wagons'];
+  const ligSave = spLignite(v.plant);
+  const need = ['prev_stock', 'receipt', 'consumption', 'availability_days', 'max_capacity_mt', 'max_capacity_days'].filter(k => $('sp_' + k) && !$('sp_' + k).readOnly && !(ligSave && /^max_capacity/.test(k)));
   SP.error = !v.date ? 'Choose the date.' : !v.plant ? 'Choose the power plant.'
-    : kind === 'unload' && v.dem_hrs === '' ? 'Demurrage must be hours:minutes:seconds with minutes and seconds under 60, for example 02:30:00.'
     : need.some(k => v[k] === '') ? 'Fill in every figure (enter 0 where there is none).'
-    : kind === 'unload' && v.detention_time && !/^\d{1,3}:[0-5]\d:[0-5]\d$/.test(v.detention_time) ? 'Detention time must be hours:minutes:seconds with minutes and seconds under 60, for example 08:30:00.' : '';
+    : v.wagons_unloaded && !/^\d{1,4}$/.test(v.wagons_unloaded) ? 'Total wagons unloaded must be a whole number.' : '';
   if (SP.error) { kRender(); return window.scrollTo({top: 0}); }
   SP.saving = true; kRender();
-  const r = await conCall(kind === 'stock' ? 'save_coal_stock' : 'save_rake_unloading', {fields: v});
+  const r = await conCall('save_coal_stock', {fields: v});
   SP.saving = false;
   if (!r.ok) { SP.error = r.error; kRender(); return window.scrollTo({top: 0}); }
   SP.edit[kind] = null;
   await spLoad(true);
-  SP.note = r.data.message || 'Saved'; kRender(); window.scrollTo({top: 0});
+  SP.note = r.data.message || 'Saved';
+  // a server not yet updated saves the stock but has nowhere to put the wagons figure
+  const saved = spStock().find(x => x.date === v.date && x.plant === v.plant);
+  if (v.wagons_unloaded && saved && !('wagons_unloaded' in saved)) SP.note += '. Total wagons unloaded was NOT saved: the server is not updated yet.';
+  kRender(); window.scrollTo({top: 0});
 }
 
 // ---------------------------------------------------------------- interaction
@@ -657,20 +685,17 @@ document.addEventListener('click', e => {
     case 'clear': SP.edit[SP.form] = null; SP.error = ''; SP.note = ''; return kRender();
     case 'edit': { const [d, p] = arg.split('|'); SP.edit[SP.form] = spStart(SP.form, d, p); SP.error = ''; SP.note = ''; kRender(); return window.scrollTo({top: 0}); }
     case 'save': return spSave();
+    case 'stockxl': return spExportStock();
   }
 });
-/** "083000" -> "08:30:00" as the digits are typed, left to right: hours, minutes, seconds (seven digits = 3-digit hours). */
-function spTime(text) {
-  const d = text.replace(/\D/g, '').slice(0, 7), h = d.length === 7 ? 3 : 2;
-  return [d.slice(0, h), d.slice(h, h + 2), d.slice(h + 2, h + 4)].filter(Boolean).join(':');
-}
 document.addEventListener('input', e => {
-  if (e.target.id === 'sp_detention_time' || e.target.id === 'sp_dem_hrs') { e.target.value = spTime(e.target.value); return; }
   if (e.target.id && e.target.id.startsWith('sp_') && e.target.type === 'number') spCalc(e.target.id.slice(3));
 });
 document.addEventListener('change', e => {
   if (e.target.dataset?.ssel === 'date') { SP.date = e.target.value; return kRender(); }
   // A different date or plant loads that day's saved entry, or carries the previous one forward.
+  if (e.target.id === 'spXlF') SP.xlFrom = e.target.value;
+  if (e.target.id === 'spXlT') SP.xlTo = e.target.value;
   if (e.target.id === 'sp_date' || e.target.id === 'sp_plant') {
     SP.edit[SP.form] = spStart(SP.form, $('sp_date').value, $('sp_plant').value || SP.data.lock || '');
     SP.error = ''; SP.note = ''; kRender();

@@ -699,7 +699,7 @@ function tsRender() {
   const two = wMe().two_step || {}, on = !!two.totp;
   const line = (ok, label, sub) => `<div class="tg" style="border-top:1px solid var(--line)"><div><b>${ok ? '✓ ' : ''}${esc(label)}</b><span>${sub}</span></div></div>`;
   let h = `<h2>Two-step sign-in</h2>
-    <div class="vals" style="font-size:12.5px;color:var(--muted)">At every sign-in, and once a week on each phone, a 6-digit code confirms it is you. Ways you can get it:</div>
+    <div class="vals" style="font-size:12.5px;color:var(--muted)">At every sign-in a 6-digit code confirms it is you. Ways you can get it:</div>
     ${line(true, 'E-mail', two.email ? 'to ' + esc(two.email) : 'no e-mail recorded: ask the administrator')}
     ${line(!!two.sms, 'SMS', two.sms ? 'to your registered mobile' : 'not available (needs the SMS gateway and your mobile number in the record)')}
     ${line(on, 'Google Authenticator', on ? 'set up: open the app and type the code shown for GSECL Connect — works without network or waiting for mail' : 'not set up')}`;

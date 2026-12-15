@@ -376,50 +376,131 @@ async function slLoad(force = false) {
   soRender();
 }
 setInterval(() => { const v = $('v-solar'); if (v && v.classList.contains('on') && !document.hidden) slLoad(); }, 30e3);
+
+document.head.insertAdjacentHTML('beforeend', `<style>
+.sl-svg{display:block;width:100%;height:auto;border-radius:12px}
+.sl-tiles{display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px;margin-top:10px}
+.sl-tile{border:1px solid var(--line);border-radius:12px;padding:8px;cursor:pointer;background:var(--card)}
+.sl-tile b{display:block;font-size:13px}.sl-tile small{color:var(--muted);font-size:11.5px}
+.sl-cols{display:grid;grid-template-columns:repeat(auto-fill,minmax(38px,1fr));gap:8px 5px}
+.sl-col{text-align:center;font-size:10px;color:var(--muted);line-height:1.25}
+.sl-col div{height:74px;background:var(--soft);border-radius:6px;display:flex;align-items:flex-end;overflow:hidden;margin-bottom:3px}
+.sl-col div i{display:block;width:100%;border-radius:6px 6px 0 0;transition:height .6s ease}
+.sl-col b{display:block;color:var(--ink);font-size:10.5px}
+.sl-flow{stroke-dasharray:6 6;animation:slflow 1s linear infinite}@keyframes slflow{to{stroke-dashoffset:-12}}
+</style>`);
+
+const SL_COL = {Running: '#15803d', Low: '#d97706', Offline: '#be123c', Idle: '#94a3b8', 'No data': '#cbd5e1'};
+/** GSECL solar stations that publish no live web export the service can read: shown with capacity only. */
+const SL_NOLINK = [['Dhuvaran', 75], ['Jambudiyavidi', 41.03], ['KLTPS', 35], ['Songadh', 45], ['Mora', 16], ['Vitthalpar', 15], ['Vasundhara', 14.18], ['Bhojapara', 13]];
+
 /** Value of the first row whose name matches, from one plant's groups. */
 const slVal = (p, re) => { for (const g of p.groups || []) for (const r of g.rows) if (re.test(r[0])) return r[1]; return null; };
+const slN = v => v !== null && v !== undefined;
+const slToday = p => slVal(p, /^(Total Daily Generation|TGEN1$)/i);
+/** Capacity MW of a plant: from the service, else from the solar site of the same phase; 0 when not known. */
+function slCap(p) {
+  if (p.mw) return p.mw;
+  const ph = (/Ph-?(\d)/i.exec(p.short || p.name) || [])[1], s = ph && ((HS.so || {}).sites || []).find(x => /raghan/i.test(x.name) && new RegExp('(ph(ase)?|-)[\\s.-]*' + ph + '\\b', 'i').test(x.name));
+  return s ? +s.capacity_mw || 0 : 0;
+}
 function slPcus(p) {
   const m = {};
   (p.groups || []).forEach(g => g.rows.forEach(([l, v]) => { const x = /^(IR\d+)_PCU([A-Z])\s+(AC POWER|AC REACT POWER|DC POWER)$/i.exec(l); if (!x) return;
     const k = x[1] + '-' + x[2].toUpperCase(), o = m[k] || (m[k] = {k, ir: x[1], pcu: x[2].toUpperCase()}); o[{'AC POWER': 'ac', 'AC REACT POWER': 'kvar', 'DC POWER': 'dc'}[x[3].toUpperCase()]] = v; }));
-  const list = Object.values(m).sort((a, b) => a.k.localeCompare(b.k)), acs = list.map(x => x.ac).filter(v => v !== null && v !== undefined).sort((a, b) => a - b);
+  const list = Object.values(m).sort((a, b) => a.k.localeCompare(b.k)), acs = list.map(x => x.ac).filter(slN).sort((a, b) => a - b);
   const med = acs.length ? acs[Math.floor(acs.length / 2)] : 0;
-  list.forEach(x => { x.status = x.ac === null || x.ac === undefined ? 'No data' : med < 50 ? 'Idle' : x.ac < med * 0.05 ? 'Offline' : x.ac < med * 0.75 ? 'Low' : 'Running'; });
+  list.forEach(x => { x.status = !slN(x.ac) ? 'No data' : med < 50 ? 'Idle' : x.ac < med * 0.05 ? 'Offline' : x.ac < med * 0.75 ? 'Low' : 'Running'; });
   return {list, med};
 }
+/** Sky, sun (brighter with irradiance) and rows of panels; the panels light up with the share of capacity (0..1). */
+function slScene(share, irr, h = 110) {
+  const s = Math.max(0, Math.min(1, share || 0)), sun = Math.max(0, Math.min(1, (irr || 0) / 1000)), day = sun > 0.02 || s > 0.01;
+  let panels = '';
+  for (let row = 0; row < 2; row++) for (let i = 0; i < 8; i++) {
+    const x = 8 + i * 38 + row * 8, y = h - 52 + row * 24, on = i < Math.round(s * 8);
+    panels += `<path d="M${x + 6} ${y}h28l-6 17h-28z" fill="${on ? '#2563eb' : '#334155'}" stroke="#e2e8f0" stroke-width="1"/><path d="M${x + 3} ${y + 8.5}h28M${x + 20} ${y}l-6 17" stroke="#e2e8f0" stroke-width=".6" fill="none"/>`;
+  }
+  return `<svg class="sl-svg" viewBox="0 0 320 ${h}" aria-hidden="true"><rect width="320" height="${h}" fill="${day ? '#bae6fd' : '#1e293b'}"/>
+    <rect y="${h - 58}" width="320" height="58" fill="${day ? '#a3b18a' : '#0f172a'}"/>
+    <circle cx="276" cy="26" r="${13 + sun * 6}" fill="${day ? '#fbbf24' : '#e2e8f0'}" opacity="${day ? 0.55 + sun * 0.45 : 0.8}"/>
+    ${day ? `<circle cx="276" cy="26" r="${20 + sun * 8}" fill="none" stroke="#fbbf24" stroke-width="2" stroke-dasharray="3 5" opacity="${0.3 + sun * 0.7}"/>` : ''}${panels}</svg>`;
+}
+/** Vertical bars: [{k, v, label, c}]. */
+function slCols(items, max) {
+  const top = max || Math.max(1, ...items.map(x => +x.v || 0));
+  return `<div class="sl-cols">${items.map(x => `<div class="sl-col" title="${esc(x.k)}: ${esc(x.label)}"><div><i style="height:${Math.max(0, Math.min(100, (+x.v || 0) / top * 100))}%;background:${x.c}"></i></div><b>${esc(x.label)}</b>${esc(x.k)}</div>`).join('')}</div>`;
+}
+const slHead = (t, sub) => `<h2>${t} <span class="more muted" style="font-weight:500;font-size:11.5px">${sub || ''}</span></h2>`;
+
 function slCard() {
   const P = HS.sl;
-  if (!P) return HS.slErr ? `<div class="card"><h2>Solar plants · live</h2><div class="empty">${esc(HS.slErr)}</div></div>` : '';
-  return `<div class="card"><h2>Solar plants · live <span class="more muted" style="font-weight:500;font-size:11.5px">SCADA, every 30 s</span></h2><div class="pj-list">${P.map(p => { const mw = slVal(p, /^OGVCB ACTIVE POWER/i), e = slVal(p, /^Total Daily Generation/i), st = slPcus(p).list, run = st.filter(x => x.status === 'Running').length;
-    return `<div class="pj-li" data-hact="slplant" data-harg="${esc(p.id)}" style="cursor:pointer"><span class="pj-d" style="background:${p.error ? '#be123c' : '#f59e0b'}">${mw !== null ? fmt(mw, 1) : '—'}<small>MW</small></span>
-      <span class="pj-t"><b>${esc(p.name)}</b><span>${p.error ? esc(p.error) : `${fmt(p.mw)} MW · today ${fmt(e, 1)} MWh · CUF ${fmt(slVal(p, /^CUF_TODAY/i), 2)}% · PCUs ${run}/${st.length} running`}</span></span><span style="margin-left:auto;font-size:20px;color:var(--muted)">›</span></div>`; }).join('')}</div>
-    ${HS.slErr ? `<div class="note-src">${esc(HS.slErr)}</div>` : ''}</div>`;
+  if (!P) return HS.slErr ? `<div class="card"><h2>Solar plants · live</h2><div class="empty">${esc(HS.slErr)}</div></div>` : '<div class="sk" style="height:220px"></div>';
+  const live = P.filter(p => !p.error), tot = live.reduce((t, p) => t + (slVal(p, /^OGVCB ACTIVE POWER/i) || 0), 0), today = live.reduce((t, p) => t + (slToday(p) || 0), 0);
+  const capLive = live.reduce((t, p) => t + slCap(p), 0), capAll = live.every(p => slCap(p));
+  const tiles = P.map(p => { const mw = slVal(p, /^OGVCB ACTIVE POWER/i), cap = slCap(p), st = slPcus(p).list, run = st.filter(x => x.status === 'Running').length;
+    return `<div class="sl-tile" data-hact="slplant" data-harg="${esc(p.id)}">${slScene(cap ? mw / cap : mw > 1 ? 1 : 0, slVal(p, /Irradiance Tilted/i), 100)}
+      <div style="display:flex;gap:8px;align-items:center;margin-top:6px">${cap && !p.error ? vzRing((mw || 0) / cap * 100, {size: 62, stroke: 7, color: '#f59e0b'}) : ''}
+      <div><b>${esc(p.short || p.name)}</b>${p.error ? `<small>${esc(p.error)}</small>` : `<b class="num" style="font-size:20px;color:var(--accent)">${fmt(mw, 1)} MW</b><small>today ${fmt(slToday(p), 1)} MWh${st.length ? ' · PCU ' + run + '/' + st.length : ''}</small>`}</div></div></div>`; }).join('');
+  const caps = P.map(p => ({k: p.short || p.name, v: slCap(p), label: slCap(p) ? fmt(slCap(p)) + ' MW · live' : 'live', c: '#f59e0b'}))
+    .concat(SL_NOLINK.map(([k, mw]) => ({k, v: mw, label: fmt(mw) + ' MW · no live link', c: '#94a3b8'}))).sort((a, b) => b.v - a.v);
+  return `<div class="card">${slHead('Solar plants · live', 'tap a plant · every 30 s')}
+      ${vzKpis([{k: 'Live output now', v: fmt(tot, 1) + ' MW', sub: capAll && capLive ? fmt(tot / capLive * 100, 0) + '% of ' + fmt(capLive) + ' MW' : live.length + ' plant(s) with live link', tone: 'ok'},
+        {k: 'Generation today', v: fmt(today, 1) + ' MWh', sub: 'live plants'}], 2)}
+      <div class="sl-tiles">${tiles}</div>${HS.slErr ? `<div class="note-src">${esc(HS.slErr)}</div>` : ''}</div>
+    <div class="card">${slHead('All solar stations', 'capacity')}${vzBars(caps)}</div>`;
 }
+
 function slPlantView() {
   const p = (HS.sl || []).find(x => x.id === HS.slPlant);
   let h = `<div style="margin-bottom:8px">${hsBtn('‹ Solar', 'slback', '')}</div>`;
   if (!p) return h + '<div class="sk" style="height:220px"></div>';
   if (p.error) return h + `<div class="card"><h2>${esc(p.name)}</h2><div class="empty">${esc(p.error)}</div></div>`;
-  const v = re => slVal(p, re), mw = v(/^OGVCB ACTIVE POWER/i), {list, med} = slPcus(p), cnt = s => list.filter(x => x.status === s).length;
-  const ac = list.reduce((t, x) => t + (x.ac || 0), 0), dc = list.reduce((t, x) => t + (x.dc || 0), 0);
-  h += `<div class="card"><h2>${esc(p.name)} <span class="more muted" style="font-weight:500;font-size:11.5px">as on ${esc(String(p.at).slice(11, 16))}</span></h2>
-    ${vzKpis([{k: 'Export (OG VCB)', v: fmt(mw, 2) + ' MW', sub: mw !== null && p.mw ? fmt(mw / p.mw * 100, 1) + '% of ' + fmt(p.mw) + ' MW' : '', tone: 'ok'},
-      {k: 'Generation today', v: fmt(v(/^Total Daily Generation/i), 2) + ' MWh', sub: 'CUF ' + fmt(v(/^CUF_TODAY/i), 2) + '%'},
-      {k: 'PR (instant)', v: fmt(v(/^PR_INST/i), 2) + '%', sub: 'PR energy ' + fmt(v(/^PR_ENERGY/i), 2) + '%'},
-      {k: 'Irradiance (tilted)', v: fmt(v(/Irradiance Tilted/i), 0) + ' W/m²', sub: 'horizontal ' + fmt(v(/Irradiance Horizontal/i), 0) + ' W/m²'},
-      {k: 'PCUs', v: cnt('Running') + ' / ' + list.length, sub: [cnt('Low') && cnt('Low') + ' low', cnt('Offline') && cnt('Offline') + ' offline', cnt('Idle') && 'idle (no sun)'].filter(Boolean).join(' · ') || 'all running', tone: cnt('Offline') ? 'bad' : cnt('Low') ? 'warn' : 'ok'},
-      {k: 'PCU AC / DC', v: fmt(ac / 1000, 2) + ' MW', sub: 'DC ' + fmt(dc / 1000, 2) + ' MW' + (dc ? ' · ' + fmt(ac / dc * 100, 1) + '% conversion' : '')}], 2)}</div>`;
-  const inc = [];
-  (p.groups || []).forEach(g => g.rows.forEach(([l, x]) => { const m = /^(OGB\d|INC\d+B\d) ACTIVE POWER/i.exec(l); if (m) inc.push({k: m[1], v: x || 0, label: fmt(x, 2) + ' MW', c: /^OGB/.test(m[1]) ? '#1d4ed8' : '#f59e0b'}); }));
-  if (inc.length) h += `<div class="card"><h2>Feeders and incomers <span class="more muted" style="font-weight:500;font-size:11.5px">MW</span></h2>${vzBars(inc)}</div>`;
-  if (list.length) h += `<div class="card"><h2>Inverters (PCU) <span class="more muted" style="font-weight:500;font-size:11.5px">median ${fmt(med, 0)} kW</span></h2>
-    ${vzBars(list.map(x => ({k: x.ir + ' · PCU ' + x.pcu, v: x.ac || 0, label: fmt(x.ac, 0) + ' kW', c: {Running: '#15803d', Low: '#d97706', Offline: '#be123c'}[x.status] || '#94a3b8'})))}
-    <div style="overflow-x:auto;margin-top:8px"><table class="dt num"><tr><th style="text-align:left">PCU</th><th>AC kW</th><th>DC kW</th><th>AC/DC %</th><th>kVAR</th><th>Status</th></tr>
-    ${list.map(x => `<tr><td style="text-align:left"><b>${x.ir}</b> ${x.pcu}</td><td>${fmt(x.ac, 0)}</td><td>${fmt(x.dc, 0)}</td><td>${x.ac && x.dc ? fmt(x.ac / x.dc * 100, 1) : '—'}</td><td>${fmt(x.kvar, 0)}</td><td style="color:${{Running: '#15803d', Low: '#d97706', Offline: '#be123c'}[x.status] || 'inherit'}">${x.status}</td></tr>`).join('')}</table></div>
-    <div class="note-src">Status against the median AC power of all PCUs: offline under 5%, low under 75%.</div></div>`;
-  h += (p.groups || []).map(g => `<details class="card pj-det"${/WMS/.test(g.name) ? ' open' : ''}><summary><h2 style="margin:0">${esc(g.name)} <span class="more muted" style="font-weight:500;font-size:11.5px">${g.rows.length} parameters</span></h2></summary>
-    ${g.rows.length ? `<table class="dt num" style="margin-top:8px">${g.rows.map(r => `<tr><td style="text-align:left">${esc(r[0])}</td><td>${r[1] === null ? '—' : fmt(r[1], Math.abs(r[1]) < 100 ? 2 : 1)}</td><td style="text-align:left">${esc(r[2])}</td></tr>`).join('')}</table>` : `<div class="empty">${esc(g.error || 'No data')}</div>`}
-    ${g.note ? `<div class="note-src">${esc(g.note)}</div>` : ''}</details>`).join('');
+  const v = re => slVal(p, re), cap = slCap(p), mw = v(/^OGVCB ACTIVE POWER/i), irr = v(/Irradiance Tilted/i), {list, med} = slPcus(p), cnt = s => list.filter(x => x.status === s).length;
+  const ac = list.reduce((t, x) => t + (x.ac || 0), 0) / 1000, dc = list.reduce((t, x) => t + (x.dc || 0), 0) / 1000;
+
+  // power flow: sun → panels → inverters → grid
+  const nodes = [['☀️', 'Irradiance', fmt(irr, 0) + ' W/m²'], ['▦', dc ? 'DC' : 'Panels', dc ? fmt(dc, 1) + ' MW' : cap ? fmt(cap) + ' MW' : ''], ['⚡', 'Inverters', fmt(ac, 1) + ' MW'], ['🗼', 'To grid', fmt(mw, 1) + ' MW']];
+  const flow = `<svg class="sl-svg" viewBox="0 0 320 84" role="img" aria-label="Power flow">${nodes.map((n, i) => { const x = 40 + i * 80;
+    return `${i < 3 ? `<line ${mw > 0.5 ? 'class="sl-flow"' : ''} x1="${x + 22}" y1="26" x2="${x + 58}" y2="26" stroke="#f59e0b" stroke-width="3"/>` : ''}<circle cx="${x}" cy="26" r="21" fill="var(--soft)" stroke="#f59e0b" stroke-width="2"/>
+      <text x="${x}" y="33" font-size="19" text-anchor="middle" fill="var(--ink)">${n[0]}</text><text x="${x}" y="62" font-size="10" text-anchor="middle" fill="var(--muted)">${n[1]}</text><text x="${x}" y="76" font-size="11.5" font-weight="700" text-anchor="middle" fill="var(--ink)">${n[2]}</text>`; }).join('')}</svg>`;
+
+  const rings = [];
+  if (cap) rings.push(vzRing((mw || 0) / cap * 100, {label: 'Output', sub: 'of ' + fmt(cap) + ' MW', color: '#f59e0b'}));
+  [[/^CUF_TODAY/i, 'CUF today'], [/^PR_INST/i, 'PR instant'], [/^PR_ENERGY/i, 'PR energy']].forEach(([re, label]) => { if (slN(v(re))) rings.push(vzRing(v(re), {text: fmt(v(re), 1) + '%', label})); });
+  if (list.length) rings.push(vzRing(cnt('Running') / list.length * 100, {text: cnt('Running') + '/' + list.length, label: 'PCUs running', tone: cnt('Offline') ? 'bad' : cnt('Low') ? 'warn' : 'ok'}));
+
+  h += `<div class="card">${slHead(esc(p.name), 'as on ' + esc(String(p.at).slice(11, 16)))}${slScene(cap ? mw / cap : mw > 1 ? 1 : 0, irr, 120)}
+    <div style="display:flex;justify-content:space-around;text-align:center;margin:8px 0">
+      <div><b class="num" style="font-size:24px;color:var(--accent)">${fmt(mw, 2)}</b><div class="muted" style="font-size:11.5px">MW now</div></div>
+      <div><b class="num" style="font-size:24px">${fmt(slToday(p), 1)}</b><div class="muted" style="font-size:11.5px">MWh today</div></div></div>
+    ${flow}<div class="vz-rings" style="margin-top:12px">${rings.join('')}</div></div>`;
+
+  if (list.length) {
+    const top = Math.max(1, ...list.map(x => x.ac || 0));
+    h += `<div class="card">${slHead('Inverters (PCU)', 'AC kW · median ' + fmt(med, 0))}
+      ${vzDonut(['Running', 'Low', 'Offline', 'Idle', 'No data'].map(k => ({k, n: cnt(k), c: SL_COL[k]})), {label: 'PCUs'})}
+      <div style="margin-top:12px">${slCols(list.map(x => ({k: x.ir.replace('IR', '') + x.pcu, v: x.ac || 0, label: slN(x.ac) ? fmt(x.ac, 0) : '—', c: SL_COL[x.status]})), top)}</div>
+      <div class="note-src">Inverter room and PCU (01A = IR01, PCU A). Offline: under 5% of the median; low: under 75%.</div></div>`;
+  }
+
+  const fd = [], seen = {};
+  (p.groups || []).forEach(g => g.rows.forEach(([l, x]) => { const m = /^(OGB\d|INC\d+B\d) ACTIVE POWER/i.exec(l); if (!m) return; const k = seen[m[1]] ? m[1] + ' (2)' : m[1]; seen[m[1]] = 1;
+    fd.push({k: k.replace('INC', ''), v: Math.abs(x || 0), label: fmt(x, 1), c: /^OGB/.test(k) ? '#1d4ed8' : '#f59e0b'}); }));
+  if (fd.length) h += `<div class="card">${slHead('Feeders and incomers', 'MW · blue: outgoing, amber: incomer')}${slCols(fd.filter(x => /^OGB/.test(x.k)))}<div style="height:12px"></div>${slCols(fd.filter(x => !/^OGB/.test(x.k)))}</div>`;
+
+  // weather
+  const w = [], gauge = (re, label, max, unit, color) => { const x = v(re); if (slN(x)) w.push(vzRing(x / max * 100, {text: fmt(x, x < 100 ? 1 : 0), label, sub: unit, color})); };
+  gauge(/Irradiance Tilted/i, 'Tilted', 1200, 'W/m²', '#f59e0b');
+  gauge(/Irradiance Horizontal/i, 'Horizontal', 1200, 'W/m²', '#fbbf24');
+  gauge(/ambient/i, 'Ambient', 50, '°C', '#ea580c');
+  gauge(/module.*temp|temp.*module/i, 'Module', 80, '°C', '#be123c');
+  gauge(/humidity/i, 'Humidity', 100, '%', '#0ea5e9');
+  gauge(/wind.*(velocity|speed)/i, 'Wind', 20, 'm/s', '#0d9488');
+  if (w.length) h += `<div class="card">${slHead('Weather at site', 'WMS')}<div class="vz-rings">${w.join('')}</div></div>`;
+
+  h += `<details class="card pj-det"><summary><h2 style="margin:0">All readings <span class="more muted" style="font-weight:500;font-size:11.5px">figures</span></h2></summary>
+    ${(p.groups || []).map(g => `<div style="margin-top:10px;font-weight:600;font-size:12.5px">${esc(g.name)}${g.error ? ' · ' + esc(g.error) : ''}</div>${g.rows.length ? `<table class="dt num">${g.rows.map(r => `<tr><td style="text-align:left">${esc(r[0])}</td><td>${slN(r[1]) ? fmt(r[1], Math.abs(r[1]) < 100 ? 2 : 1) : '—'}</td><td style="text-align:left">${esc(r[2])}</td></tr>`).join('')}</table>` : ''}${g.note ? `<div class="note-src">${esc(g.note)}</div>` : ''}`).join('')}</details>`;
   return h + `<div class="note-src">Read from the plant SCADA web export (${esc(p.short || p.name)}), refreshed every 30 seconds while this page is open.</div>`;
 }
 
