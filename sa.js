@@ -31,6 +31,7 @@ async function saOpen(force = false) {
   else SA.error = /unknown action/i.test(t.error || '') ? 'The console needs the updated service script (deploy the new Code.gs).' : t.error;
   if (st.ok) { SA.status = st.data.items || []; SA.job = st.data.job || SA.job; }
   saSrvLoad();
+  saSysLoad();
   saPollIfRunning();
   conRender();
 }
@@ -120,14 +121,59 @@ function saSrvCard() {
   return x;
 }
 
+async function saJobStop() {
+  const r = await conCall('sa_cancel', {});
+  if (r.ok) { SA.job = r.data.job; if (SA.poll) { clearInterval(SA.poll); SA.poll = null; } } else SA.error = r.error;
+  conRender();
+}
+
 function saJobCard() {
   const j = SA.job;
   if (!j) return '';
   const pill = j.state === 'done' ? '<span class="sa-pill ok">Done</span>' : j.state === 'failed' ? '<span class="sa-pill bad">Failed</span>' : `<span class="sa-pill run">${j.state === 'queued' ? 'Starting…' : 'Running…'}</span>`;
   return `<div class="card"><h2>Background task ${pill}</h2><div style="font-weight:650">${esc(j.label)}</div>
     <div class="muted" style="font-size:12px">Started ${esc(saWhen(j.at))}${j.done_at ? ' · finished ' + esc(saWhen(j.done_at)) : ''}</div>
-    ${saRunning() ? '<div class="sync-bar" style="margin:10px 0 0"></div>' : ''}
+    ${saRunning() ? '<div class="sync-bar" style="margin:10px 0 0"></div><div style="margin-top:8px">' + saBtn('Stop this task', 'jobstop') + '</div>' : ''}
     ${j.text ? `<div class="sa-res">${esc(j.text)}</div><div style="margin-top:8px">${saBtn('Copy', 'copy', 'job')}</div>` : saRunning() ? '<div class="note-src" style="margin-top:6px">You can leave this page; the task goes on and the result waits here.</div>' : ''}</div>`;
+}
+
+// ---------------------------------------------------------------- system power (the whole system OFF / ON)
+
+/** Whether the whole system is OFF, and since when and by whom. */
+async function saSysLoad() {
+  if (SA.sysBusy) return;
+  SA.sysBusy = true; SA.sysErr = ''; conRender();
+  const r = await conCall('system_status', {});
+  SA.sysBusy = false;
+  if (r.ok) SA.sys = r.data; else SA.sysErr = /unknown action/i.test(r.error || '') ? 'Needs the updated service script (deploy the new Code.gs).' : r.error;
+  conRender();
+}
+/** One click turns everything OFF (or back ON): super administrators only, with the password and the Authenticator code. */
+async function saSysPower(on) {
+  const pw = String(SA.args.sp_pw || ''), code = String(SA.args.sp_totp || '').trim();
+  if (!pw || !/^\d{6}$/.test(code)) { SA.sysErr = 'Enter your password and the 6-digit Google Authenticator code.'; return conRender(); }
+  const msg = on ? 'Turn the whole system back ON?\n\nApps, web, logbook, the server, the scanner, SLDC / FOIS fetching, reports, e-mails, SMS and the mirror start again.'
+    : 'Turn the WHOLE SYSTEM OFF?\n\nEvery app, the web app, the logbook, the Connect server, the Unit 8 scanner, SLDC / FOIS fetching and relay phones, scheduled reports, e-mails, SMS and the mirror stop. Everyone except super administrators sees "Service suspended". No data is deleted.';
+  if (!confirm(msg)) return;
+  SA.sysBusy = true; SA.sysErr = ''; SA.sysMsg = ''; conRender();
+  const r = await conCall('system_power', {on: !!on, password: pw, totp: code});
+  SA.sysBusy = false;
+  SA.args.sp_pw = ''; SA.args.sp_totp = '';
+  if (r.ok) { SA.sysMsg = r.data.message + (r.data.server && r.data.server !== 'told' ? ' (server ' + r.data.server + ')' : ''); SA.sys = null; saSysLoad(); }
+  else SA.sysErr = r.error;
+  conRender();
+}
+function saSysCard() {
+  const s = SA.sys, off = !!(s && s.system_off);
+  let x = `<div class="card" style="border:2px solid ${off ? '#dc2626' : '#fecaca'}"><h2>System power <span class="more" data-sact="sysload">${SA.sysBusy ? 'Checking…' : 'Check again'}</span></h2>`;
+  if (!s) return x + (SA.sysErr ? conErr(SA.sysErr) : conSpin()) + '</div>';
+  x += `<div class="sa-st"><i class="${off ? 'bad' : 'ok'}"></i><div><b>${off ? 'Whole system is OFF' : 'System is running'}</b><span>${off ? 'Everyone except super administrators sees "Service suspended"' + (s.by ? ' · turned off by ' + esc(s.by) : '') + (s.at ? ' ' + esc(saWhen(s.at)) : '') : 'Apps, web, logbook, server, scanner, SLDC / FOIS, reports, e-mails, SMS and mirror all run'}</span></div></div>`;
+  if (SA.sysMsg) x += `<div class="note-src" style="margin:6px 0">${esc(SA.sysMsg)}</div>`;
+  if (SA.sysErr) x += conErr(SA.sysErr);
+  x += `<label for="saF_sp_pw">Your password</label><input class="search" id="saF_sp_pw" data-sin="sp_pw" type="password" autocomplete="current-password" autocapitalize="off" spellcheck="false" value="${esc(SA.args.sp_pw || '')}">
+    <label for="saF_sp_totp">Google Authenticator code</label><input class="search" id="saF_sp_totp" data-sin="sp_totp" inputmode="numeric" maxlength="6" autocomplete="one-time-code" value="${esc(SA.args.sp_totp || '')}">
+    <div style="margin-top:10px"><button class="btn" data-sact="syspower" data-sarg="${off ? '1' : '0'}" ${SA.sysBusy ? 'disabled' : ''} style="background:${off ? '#16a34a' : '#dc2626'};color:#fff;border-color:${off ? '#16a34a' : '#dc2626'};font-weight:700">${off ? 'Turn system ON' : 'Turn whole system OFF'}</button></div></div>`;
+  return x;
 }
 
 function saHome() {
@@ -138,6 +184,7 @@ function saHome() {
   s += `<div class="card"><h2>Service health <span class="more" data-sact="reload">${SA.loading ? 'Checking…' : 'Check again'}</span></h2>
     <div style="margin:-4px 0 6px"><span class="sa-pill ${bad ? 'bad' : warn ? 'run' : 'ok'}">${bad ? bad + ' need attention' : warn ? warn + ' to look at' : 'All good'}</span></div>
     ${st.map(x => `<div class="sa-st"><i class="${esc(x.level)}"></i><div><b>${esc(x.label)}</b><span>${esc(x.value)}</span></div></div>`).join('') || conEmpty('No status yet.')}</div>`;
+  s += saSysCard();
   s += saJobCard();
   s += saSrvCard();
   const admin = typeof W_PAGES !== 'undefined' ? W_PAGES.filter(p => SA_ADMIN_PAGES.includes(p[0]) && wCan(p[3], p[4])) : [];
@@ -253,8 +300,11 @@ document.addEventListener('click', e => {
       return;
     case 'log': return go('log');
     case 'srvload': return saSrvLoad();
+    case 'jobstop': return saJobStop();
     case 'srvswitch': return saSrvSwitch(arg === '1');
     case 'srvdash': return saSrvDash();
+    case 'sysload': return saSysLoad();
+    case 'syspower': return saSysPower(arg === '1');
     case 'copy': return saCopy(arg === 'job' ? (SA.job && SA.job.text) || '' : SA.result || '');
   }
 });

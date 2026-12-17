@@ -12,6 +12,10 @@ const DX_SETS = [
   ['unit_mu', 'Unit energy (MU) per day', 'day', 400, 'MU, peak MW, run hours and starts of each unit'],
   ['paf', 'PAF and PLF per day', 'day', 400, 'Each PPA group: DC and SG ex-bus, PAF and PLF (CERC formulas)'],
   ['dsm', 'DSM per day', 'day', 400, 'Each PPA group: over / under injection, receivable, payable'],
+  ['peaks', 'Peak MW — units, stations and GSECL', 'day', 31, 'Highest MW and its time, for each unit, station and GSECL: every day of the period, then the peak of the whole range'],
+  ['coal_stock', 'Coal — daily stock', 'day', 400, 'Previous stock, receipt, consumption, end stock and days of stock, per plant per day'],
+  ['coal_rakes', 'Coal — daily rake entry', 'day', 400, 'Every rake as entered in the manual form: RR, wagons, receipt / release, detention, weights, remarks'],
+  ['coal_wanak', 'Coal — rake-wise detail (Wanakbori format)', 'day', 400, 'Rake-wise detail up to 08:00 Hrs of the To date, in the Wanakbori layout'],
 ];
 const DX = {set: 'station_mw', from: '', to: '', step: 'hour', fmt: 'xlsx', busy: false, msg: '', err: '', last: null};
 const dxIso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -104,6 +108,23 @@ async function dxGo() {
   const s = DX_SETS.find(x => x[0] === DX.set) || DX_SETS[0], days = Math.round((Date.parse(DX.to) - Date.parse(DX.from)) / 864e5) + 1;
   if (!DX.from || !DX.to || days < 1) { DX.err = 'Choose the from and to dates.'; return conRender(); }
   if (days > s[3]) { DX.err = `At most ${s[3]} days for this data at a time.`; return conRender(); }
+  if (/^coal_/.test(DX.set)) {
+    if (typeof RW === 'undefined' || typeof SP === 'undefined') { DX.err = 'The coal pages are not loaded.'; return conRender(); }
+    DX.busy = true; DX.err = ''; DX.msg = ''; conRender();
+    try {
+      RW.xf = DX.from; RW.xt = DX.to;
+      if (DX.set === 'coal_stock') await rwXStock();
+      else if (DX.set === 'coal_rakes') await rwXRakes();
+      else {
+        const r = await conCall('rake_receipts', {from: DX.to.slice(0, 4) + '-01-01', to: DX.to});
+        if (!r.ok) throw new Error(r.error || 'The rake entries could not be read.');
+        RW.date = DX.to; RW.rows = r.data.rows || []; RW.fois = r.data.fois || [];
+        rwExportReport();
+      }
+      DX.msg = 'Coal report prepared for ' + DX.from + ' to ' + DX.to + '.';
+    } catch (e) { DX.err = String(e.message || e); }
+    DX.busy = false; return conRender();
+  }
   DX.busy = true; DX.err = ''; DX.msg = ''; conRender();
   const one = s[2] === 'oneday', byUnit = DX.set === 'unit_mwh';
   if (one) DX.to = DX.from;

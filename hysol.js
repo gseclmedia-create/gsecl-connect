@@ -372,7 +372,7 @@ async function slLoad(force = false) {
   HS.slBusy = true;
   const r = await conCall('solar_live', {});
   HS.slBusy = false; HS.slAt = Date.now();
-  if (r.ok) { HS.sl = r.data.plants || []; HS.slErr = ''; } else HS.slErr = /unknown action/i.test(r.error) ? 'Live plant data needs the new Code.gs (paste and deploy a new version).' : r.error;
+  if (r.ok) { HS.sd = r.data; HS.sl = r.data.plants || []; HS.slErr = ''; } else HS.slErr = /unknown action/i.test(r.error) ? 'Live plant data needs the new Code.gs (paste and deploy a new version).' : r.error;
   soRender();
 }
 setInterval(() => { const v = $('v-solar'); if (v && v.classList.contains('on') && !document.hidden) slLoad(); }, 30e3);
@@ -503,6 +503,63 @@ function slPlantView() {
     ${(p.groups || []).map(g => `<div style="margin-top:10px;font-weight:600;font-size:12.5px">${esc(g.name)}${g.error ? ' · ' + esc(g.error) : ''}</div>${g.rows.length ? `<table class="dt num">${g.rows.map(r => `<tr><td style="text-align:left">${esc(r[0])}</td><td>${slN(r[1]) ? fmt(r[1], Math.abs(r[1]) < 100 ? 2 : 1) : '—'}</td><td style="text-align:left">${esc(r[2])}</td></tr>`).join('')}</table>` : ''}${g.note ? `<div class="note-src">${esc(g.note)}</div>` : ''}`).join('')}</details>`;
   return h + `<div class="note-src">Read from the plant SCADA web export (${esc(p.short || p.name)}), refreshed every 30 seconds while this page is open.</div>`;
 }
+
+// ---- all monitored plants (solar_live fleet, blocks, days, alarms) ----
+HS.slOff = {};
+const SL_SER = [['actual', 'Actual', '#d97706'], ['forecast', 'Forecast', '#2563eb']];
+const slAt96 = i => String(Math.floor(i / 4)).padStart(2, '0') + ':' + String(i % 4 * 15).padStart(2, '0');
+const slV = (x, d = 1) => x == null || x === '' || !isFinite(x) ? '—' : fmt(+x, d);
+function slChart(b) {
+  if (!b) return '';
+  const on = SL_SER.filter(([k]) => b[k] && !HS.slOff[k]);
+  const top = Math.max(1, ...on.flatMap(([k]) => b[k].map(Number).filter(isFinite)));
+  const X = i => 30 + i * 286 / 95, Y = v => 120 - v / top * 108;
+  const path = a => { let d = '', pen = false; a.forEach((v, i) => { if (v == null || v === '') { pen = false; return; } d += (pen ? 'L' : 'M') + X(i).toFixed(1) + ' ' + Y(+v).toFixed(1); pen = true; }); return d; };
+  return `<div class="slc"><div style="display:flex;gap:6px;margin-bottom:6px">${SL_SER.filter(([k]) => b[k]).map(([k, n, c]) => `<button data-slser="${k}" style="border:1px solid var(--line);border-radius:14px;padding:4px 10px;background:var(--card);color:var(--ink);opacity:${HS.slOff[k] ? .4 : 1}"><i style="display:inline-block;width:10px;height:3px;background:${c};vertical-align:middle;margin-right:5px"></i>${n}</button>`).join('')}</div>
+    <svg class="sl-svg" viewBox="0 0 320 136" style="touch-action:pan-y">${[0, .5, 1].map(f => `<line x1="30" x2="316" y1="${Y(top * f)}" y2="${Y(top * f)}" stroke="var(--line)"/><text x="26" y="${Y(top * f) + 3}" font-size="9" text-anchor="end" fill="var(--muted)">${fmt(top * f, 0)}</text>`).join('')}
+    ${[0, 6, 12, 18].map(h => `<text x="${X(h * 4)}" y="132" font-size="9" text-anchor="middle" fill="var(--muted)">${h}:00</text>`).join('')}
+    ${on.map(([k, , c]) => `<path d="${path(b[k])}" fill="none" stroke="${c}" stroke-width="2"/>`).join('')}<line class="slx" y1="8" y2="120" stroke="var(--ink)" stroke-dasharray="3 3" opacity="0"/></svg>
+    <div class="note-src slr">Touch the chart to read a block (MW).</div></div>`;
+}
+let slBlocks = null;
+document.addEventListener('click', e => {
+  const s = e.target.closest('[data-slser]'), d = e.target.closest('[data-slday]');
+  if (s) { HS.slOff[s.dataset.slser] = !HS.slOff[s.dataset.slser]; soRender(); }
+  if (d) { const r = d.closest('.card').querySelector('.slr2'); if (r) r.textContent = d.dataset.slday; }
+});
+['pointerdown', 'pointermove'].forEach(t => document.addEventListener(t, e => {
+  const svg = e.target.closest && e.target.closest('.slc svg'); if (!svg || !slBlocks) return;
+  const box = svg.getBoundingClientRect(), i = Math.max(0, Math.min(95, Math.round(((e.clientX - box.left) / box.width * 320 - 30) / 286 * 95)));
+  const x = svg.querySelector('.slx'); x.setAttribute('x1', 30 + i * 286 / 95); x.setAttribute('x2', 30 + i * 286 / 95); x.setAttribute('opacity', '.6');
+  svg.parentNode.querySelector('.slr').textContent = slAt96(i) + SL_SER.filter(([k]) => slBlocks[k] && !HS.slOff[k]).map(([k, n]) => ' · ' + n + ' ' + slV(slBlocks[k][i], 2)).join('');
+}));
+const slAlarms = list => list.length ? `<div class="card">${slHead('Alarms', list.length)}${list.map(a => `<div style="padding:4px 0;font-size:12.5px;color:${a.level === 'critical' ? '#be123c' : '#b45309'}">${a.level === 'critical' ? '⛔' : '⚠️'} ${esc(a.text)}</div>`).join('')}</div>` : '';
+slCard = function () {
+  const D = HS.sd;
+  if (!D) return HS.slErr ? `<div class="card"><h2>Solar plants · live</h2><div class="empty">${esc(HS.slErr)}</div></div>` : '<div class="sk" style="height:220px"></div>';
+  const F = D.fleet || [], sum = k => F.reduce((t, p) => t + (p.status === 'stale' && k === 'mwNow' ? 0 : +p[k] || 0), 0);
+  return `<div class="card">${slHead('Solar plants · live', 'tap a plant')}
+    ${vzKpis([{k: 'Live output now', v: fmt(sum('mwNow'), 1) + ' MW', sub: F.filter(p => p.status !== 'nodata').length + ' of ' + F.length + ' plants reporting', tone: 'ok'}, {k: 'Generation today', v: fmt(sum('energy'), 1) + ' MWh', sub: fmt(sum('mw'), 0) + ' MW installed'}], 2)}
+    <div class="sl-tiles">${F.map(p => `<div class="sl-tile" data-hact="slplant" data-harg="${esc(p.id)}"><b>${esc(p.name)}</b><b class="num" style="font-size:19px;color:var(--accent)">${slV(p.mwNow)} MW</b><small>${slV(p.mw, 0)} MW · ${slV(p.energy)} MWh</small>
+      <div style="height:5px;background:var(--soft);border-radius:3px;margin-top:5px"><div style="height:5px;border-radius:3px;background:#d97706;width:${Math.max(0, Math.min(100, (+p.mwNow || 0) / (p.mw || 1) * 100))}%"></div></div>
+      <small>${({nodata: 'no data', stale: 'old reading', generating: 'generating', idle: 'idle'})[p.status] || ''}</small></div>`).join('')}</div>
+    ${HS.slErr ? `<div class="note-src">${esc(HS.slErr)}</div>` : ''}</div>${slAlarms(D.alarms || [])}`;
+};
+const slScadaView = slPlantView;
+slPlantView = function () {
+  const D = HS.sd || {}, id = HS.slPlant, f = (D.fleet || []).find(x => x.id === id), p = (D.plants || []).find(x => x.id === id);
+  slBlocks = (D.blocks || {})[id] || null;
+  const full = p && !p.error && (p.groups || []).some(g => g.rows.length);
+  let h = full ? slScadaView() : `<div style="margin-bottom:8px">${hsBtn('‹ Solar', 'slback', '')}</div>`;
+  if (!f) return h;
+  h += `<div class="card">${slHead(esc(f.name), f.at ? 'as on ' + esc(String(f.at).slice(11, 16)) : 'no reading yet')}
+    ${vzKpis([{k: 'Output now', v: slV(f.mwNow) + ' MW', sub: 'of ' + slV(f.mw, 0) + ' MW'}, {k: 'Energy today', v: slV(f.energy) + ' MWh', sub: 'CUF ' + slV(f.cuf) + '%'}, {k: 'Forecast accuracy', v: slV(f.acc) + '%', sub: 'PR ' + slV(f.pr) + '%'}, {k: 'DSM today', v: '₹ ' + slV(f.dsm, 0), sub: 'GHI ' + slV(f.ghiW, 0) + ' W/m²'}], 2)}
+    ${slChart(slBlocks)}</div>`;
+  const days = (D.days || []).filter(d => d.plant === id && d.energy != null).sort((a, b) => a.date < b.date ? -1 : 1);
+  if (days.length) { const top = Math.max(1, ...days.map(d => +d.energy));
+    h += `<div class="card">${slHead('Daily generation', 'MWh · tap a bar')}<div style="display:flex;align-items:flex-end;gap:2px;height:110px">${days.map(d => `<div data-slday="${esc(d.date)} · ${slV(d.energy)} MWh · peak ${slV(d.peak)} MW · CUF ${slV(d.cuf)}%" style="flex:1;height:100%;display:flex;align-items:flex-end"><div style="width:100%;border-radius:3px 3px 0 0;background:#d97706;height:${Math.max(1, +d.energy / top * 100)}%"></div></div>`).join('')}</div><div class="note-src slr2">${esc(days[0].date)} to ${esc(days[days.length - 1].date)}</div></div>`; }
+  return h + slAlarms((D.alarms || []).filter(a => a.plant === id));
+};
 
 if (soOnly()) soOnlyStart();
 else setTimeout(() => { if (typeof appCan === 'function' && appCan('generation')) conCall && hasConnect && hasConnect() && conCall('hydro_data', {days: 31}).then(r => { if (r.ok) { HS.hy = r.data; HS.hyAt = Date.now(); hyWrdAuto(); } }); }, 25000);

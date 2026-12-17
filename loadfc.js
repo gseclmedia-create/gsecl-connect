@@ -91,12 +91,12 @@ function lfPeriodCal(target, days, hol, temp, sp) {
 }
 
 /** Up to 4 similar days before `target` from `pool` (newest first). */
-function lfSims(target, pool, hol, type) {
+function lfSims(target, pool, hol, type, ns = 4) {
   const before = pool.filter(d => d < target);
-  let sim = before.filter(d => lfType(d, hol) === type && (type !== 'W' || lfDow(d) === lfDow(target))).slice(0, 4);
-  if (sim.length < 2) sim = before.filter(d => lfType(d, hol) === type).slice(0, 4);
-  if (sim.length < 2 && type !== 'W') sim = before.filter(d => lfType(d, hol) !== 'W').slice(0, 4);
-  if (sim.length < 2) sim = before.slice(0, 4);
+  let sim = before.filter(d => lfType(d, hol) === type && (type !== 'W' || lfDow(d) === lfDow(target))).slice(0, ns);
+  if (sim.length < 2) sim = before.filter(d => lfType(d, hol) === type).slice(0, ns);
+  if (sim.length < 2 && type !== 'W') sim = before.filter(d => lfType(d, hol) !== 'W').slice(0, ns);
+  if (sim.length < 2) sim = before.slice(0, ns);
   return sim;
 }
 const lfBase = (sim, days) => { const b = Array.from({length: 96}, (_, i) => lfMed(sim.map(d => days[d].c[i]))); return b.map((v, i) => (v !== null ? v : lfMean([b[i - 1], b[i + 1]]))); };
@@ -184,7 +184,7 @@ function lfForecast(target, days, hol, temp, opt = {}) {
   const clean = all.filter(d => !lfOdd(d, hol)), past = clean.length >= 8 ? clean : all;
   const sp = opt.type ? null : lfSpT(target, hol);
   const type = opt.type || (sp ? lfTypeN(target) : lfType(target, hol));
-  const sim = lfSims(target, past, hol, type);
+  const sim = lfSims(target, past, hol, type, opt.ns || 4);
   if (!sim.length) return null;
   let fill = lfBase(sim, days);
   const mb = lfMean(fill);
@@ -218,7 +218,7 @@ function lfForecast(target, days, hol, temp, opt = {}) {
     const a = lfMean(days[d].c), b = s.length ? lfMean(s.map(x => lfMean(days[x].c))) : null;
     return a && b ? a / (b * lfRefF(d, hol)) : null;
   }).filter(Boolean);
-  const r = ratios.length ? lfMean(ratios) : 1, level = cal ? 1 : Math.max(0.92, Math.min(1.08, 1 + (r - 1) / 2));   // the period correction already holds the recent level
+  const r = ratios.length ? lfMean(ratios) : 1, level = cal ? 1 : Math.max(1 - (opt.lc || 0.08), Math.min(1 + (opt.lc || 0.08), 1 + (r - 1) * (opt.lk || 0.5)));   // the period correction already holds the recent level
   return {fc: fill.map((v, b) => (v === null ? null : v * scale * level * (wxf ? wxf[b] : 1))), type, sim, tT, tSim, slope, level, scale, sp, wx: wxr, cal};
 }
 
@@ -294,10 +294,17 @@ function lfCompute() {
   const today = LF.data.today, tomorrow = lfAdd(today, 1);
   const opt = {auto: {}, work: {type: lfDow(tomorrow) === 6 ? 'S' : 'W'}, hol: {type: 'H'}, p2: {dT: 2}, m2: {dT: -2}}[LF.scen] || {};
   // the hourly weather model is used only when it does better than the daily °C rule on the same 14 days
-  const bt0 = lfBacktest(tomorrow, days, hol, temp), btW = wx ? lfBacktest(tomorrow, days, hol, temp, 14, {wx}) : null;
+  // self-tuning: the settings (number of similar days, weight of the last days' level) with the lowest error on the last 14 days
+  let tp = {ns: 4, lk: 0.5, lc: 0.08}, bt0 = lfBacktest(tomorrow, days, hol, temp, 14, tp);
+  [{ns: 3, lk: 0.5}, {ns: 6, lk: 0.5}, {ns: 4, lk: 0.8}, {ns: 3, lk: 0.8}, {ns: 5, lk: 0.7}, {ns: 4, lk: 1, lc: 0.12}, {ns: 3, lk: 1, lc: 0.12}].forEach(c => {
+    const o = Object.assign({lc: 0.08}, c), b = lfBacktest(tomorrow, days, hol, temp, 14, o);
+    if (b && (!bt0 || b.mape < bt0.mape - 0.05)) { bt0 = b; tp = o; }
+  });
+  const btW = wx ? lfBacktest(tomorrow, days, hol, temp, 14, Object.assign({wx}, tp)) : null;
   const useWx = !!(btW && bt0 && btW.mape < bt0.mape - 0.05), bt = useWx ? btW : bt0;
-  const f = lfForecast(tomorrow, days, hol, temp, Object.assign({}, opt, useWx ? {wx} : {}));
+  const f = lfForecast(tomorrow, days, hol, temp, Object.assign({}, tp, opt, useWx ? {wx} : {}));
   if (!f) return (LF.fc = {scen: LF.scen, none: true});
+  f.tp = tp;
   f.btAlt = {daily: bt0 ? bt0.mape : null, hourly: btW ? btW.mape : null, useWx};
   const tune = lfTuneFactors();
   f.raw = f.fc.slice();

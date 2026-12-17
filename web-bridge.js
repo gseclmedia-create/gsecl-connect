@@ -104,6 +104,26 @@
     try { const keys = await caches.keys(); await Promise.all(keys.filter(k => LOGBOOK ? k.startsWith('logbook:') : (k.startsWith('connect:') || k.indexOf(':') < 0)).map(k => caches.delete(k))); } catch (e) { /* none */ }
     location.reload();
   }
+  /** The administrator turned the whole system OFF (503, "suspended"): a screen nobody can close covers the page.
+   *  "Try again" asks the service and loads the page again once it is back ON. Nothing stored here is removed. */
+  function suspendedScreen(message) {
+    const text = message || 'Service suspended by the administrator. Please try again later.';
+    let el = document.getElementById('gsecl-suspended');
+    if (el) { el.querySelector('p').textContent = text; return; }
+    el = document.createElement('div'); el.id = 'gsecl-suspended';
+    el.setAttribute('role', 'alertdialog'); el.setAttribute('aria-modal', 'true');
+    el.style.cssText = 'position:fixed;inset:0;z-index:2147483647;background:rgba(15,23,42,.92);display:flex;align-items:center;justify-content:center;padding:24px;font-family:system-ui,sans-serif';
+    el.innerHTML = '<div style="background:#fff;color:#0f172a;max-width:420px;width:100%;border-radius:14px;padding:22px;box-shadow:0 10px 40px rgba(0,0,0,.4)"><h2 style="margin:0 0 8px;font-size:20px;color:#b91c1c">Service suspended</h2><p style="margin:0 0 16px;line-height:1.45"></p><button type="button" style="background:#1d4ed8;color:#fff;border:0;border-radius:8px;padding:10px 18px;font-size:15px;font-weight:600;cursor:pointer">Try again</button></div>';
+    el.querySelector('p').textContent = text;
+    const btn = el.querySelector('button');
+    btn.addEventListener('click', async () => {
+      btn.disabled = true; btn.textContent = 'Checking…';
+      const r = await apiGoogle('ping', {});
+      if (r.ok && !(r.data && r.data.suspended)) { location.reload(); return; }
+      btn.disabled = false; btn.textContent = 'Try again';
+    });
+    (document.body || document.documentElement).appendChild(el);
+  }
   // ---------------------------------------------------------------- the GSECL server (as the Android app 3.32+)
   // Reading screens Google lists in the server pass come from the server; any failure there -> Google, unseen. Saves
   // Google lists in "w" (groups the server owns) are made on the server itself; a save that may have reached it is never
@@ -216,6 +236,7 @@
     if (code === 401 && action !== 'login' && Session.token) { Session.reason = j.error || ''; Session.signOut(false); setTimeout(() => location.reload(), 50); }
     if (code === 428 && Session.token) { Session.otpExpired(); setTimeout(() => location.reload(), 50); }
     if (code === 426) freshCopy();
+    if (code === 503 && j.suspended) suspendedScreen(j.error);
     return { ok: false, data: null, error: j.error || 'Something went wrong', code };
   }
 
