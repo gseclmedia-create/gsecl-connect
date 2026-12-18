@@ -32,33 +32,7 @@ if (typeof sTabStock === 'function') {
   };
 }
 
-// ---- rake summary: inside / in transit, categories, today's movements
-if (typeof kTabSum === 'function') {
-  const kTabSum0 = kTabSum;
-  // eslint-disable-next-line no-global-assign
-  kTabSum = function () {
-    const h = kTabSum0();
-    try {
-      const rakes = kRakes();
-      if (!rakes.length || typeof vzDonut !== 'function') return h;
-      const inside = rakes.filter(kInside).length, st = kStations(), cat = {};
-      rakes.forEach(r => { const k = r.consignor_category || 'Other'; cat[k] = (cat[k] || 0) + 1; });
-      const today = kEvents(kToday(), kToday());
-      const card = `<div class="card"><h2>Rakes now</h2><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
-          <div style="flex:1;min-width:160px">${vzDonut([{k: 'Inside station', n: inside, c: '#15803d'}, {k: 'In transit', n: rakes.length - inside, c: '#4f46e5'}], {label: 'rakes', size: 100, stroke: 15})}</div>
-          <div style="flex:1;min-width:160px">${vzDonut(Object.keys(cat).map(k => ({k, n: cat[k], c: (K_CAT_COLOR[k] || '').startsWith('var') ? undefined : K_CAT_COLOR[k]})), {label: 'by coal', size: 100, stroke: 15})}</div></div></div>
-        <div class="card"><h2>Rakes by station</h2>${vzStack(st.map(s => { const all = rakes.filter(r => r.station_to === s), ins = all.filter(kInside).length; return {k: s, parts: [ins, all.length - ins], act: `data-kact="station" data-karg="${esc(s)}"`}; }),
-          [{k: 'Inside', c: '#15803d'}, {k: 'In transit', c: '#4f46e5'}])}</div>
-        ${today.length ? `<div class="card"><h2>Today's movements</h2>${vzStack(st.map(s => ({k: s, parts: [today.filter(e => e.station === s && e.type === 'RECEIVED').length, today.filter(e => e.station === s && e.type === 'RELEASED').length]})).filter(r => r.parts[0] + r.parts[1]),
-          [{k: 'Received', c: '#0f766e'}, {k: 'Released', c: '#d97706'}])}</div>` : ''}`;
-      // the text bars of "Rakes by station" give way to the chart
-      const a = h.indexOf('<div class="card"><h2>Rakes by station'), b = a >= 0 ? h.indexOf('<div class="card"><h2>By washery', a) : -1;
-      const rest = a >= 0 && b > a ? h.slice(0, a) + h.slice(b) : h;
-      return s3Insert(rest, '<div class="card"><h2>By washery', card);
-    } catch (e) { return h; }
-  };
-}
-
+// Rake Summary charts are rendered once in rake-report.js.
 // ---- arrivals forecast: stacked by day per station, then the table
 if (typeof kTabForecast === 'function') {
   const kTabForecast0 = kTabForecast;

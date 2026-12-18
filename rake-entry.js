@@ -125,7 +125,7 @@ function rqPanel(d) {
       const mins = rqMinutes(r);
       return `<button class="btn" style="display:flex;width:100%;justify-content:space-between;gap:8px;align-items:center;text-align:left;white-space:normal;overflow-wrap:anywhere;margin:5px 0;color:var(--ink);font-size:14px" data-ract="unload" data-rid="${Number(r.id)}">
         <span><b>RR ${esc(r.rr_no)}</b><br><small>${esc(r.source)} · ${rkDmy(r.receipt_date)} ${esc(r.receipt_time)}</small></span>
-        <span style="text-align:right" class="${limit && mins>=limit*60?'neg':''}">${rkHm(mins)} held<br><small>${Number(r.tps_weight_mt)?'Review':'Weight due'} ›</small></span></button>`;
+        <span style="text-align:right" class="${limit && mins>=limit*60?'neg':''}">${rkHm(mins)} held<br><small>${r.fo?.release?'Check release':Number(r.tps_weight_mt)?'Review':'Weight due'} ›</small></span></button>`;
     }).join('') || (data?'No rakes unloading.':'')}</div>` : rkOptions(d)}
     ${RQ.mode!=='form'?rkBtn('+ Manual entry','manual'):''}`;
 }
@@ -136,12 +136,55 @@ function rqNow(type) {
   if (type==='receipt') rkFilterChanged(d,'receipt_date');
   kRender();
 }
+function rkCompare(d) {
+  const ref = d.fo;
+  if (!ref || ref.plant !== d.plant || ref.rr !== rkRr(d.rr_no)) return [];
+  return ['receipt','release'].map(k => {
+    const actual = d[k+'_date'] && d[k+'_time'] ? d[k+'_date']+' '+d[k+'_time'] : '';
+    const refTime = ref[k] || '';
+    const ms = t => Date.parse(t.replace(' ','T')+':00+05:30');
+    const delta = actual && refTime ? (ms(actual)-ms(refTime))/60000 : NaN;
+    return [k==='receipt' ? 'Receipt' : 'Release',refTime,actual,Number.isFinite(delta)?delta:''];
+  });
+}
+function rkTimeColumns(d) {
+  const [a,b]=rkCompare(d);
+  return a ? [a[1],b[1],a[3],b[3]] : ['','','',''];
+}
+function rkComparison(d) {
+  const rows = rkCompare(d);
+  if (!rows.length) return '';
+  return '<b>FOIS reference · IST</b>'+rows.map(([k,t,,m]) =>
+    '<div>'+k+' · '+esc(t || 'Pending')+' · '+(m===''?'Awaiting time':m===0?'Matches':'<b class="neg">'+(m>0?'+':'')+m+' min</b>')+'</div>').join('')+
+    '<small>Receipt uses '+(d.fo.placed?'placement':'first inside sighting')+'. Release is when the rake left the list. Check both against station records.</small>';
+}
+function rkPrefill(d, ref) {
+  d.fo = ref || null;
+  if (!ref) return;
+  for (const k of ['receipt','release']) {
+    if (ref[k] && !d[k+'_time'] && (!d.id || !d[k+'_date'])) {
+      [d[k+'_date'], d[k+'_time']] = ref[k].split(' ');
+    }
+  }
+}
+function rkTimeReport(d) {
+  const rows = rkCompare(d);
+  if (rows.length!==2 || rows.some(r=>r[3]==='')) return;
+  xlsxSave('Rake_'+rkRr(d.rr_no)+'_'+d.receipt_date,[{name:'Time check', rows:[
+    ['TPS','Source','RR','Wagons','RR MT','TPS MT'],[d.plant,d.source,rkRr(d.rr_no),+d.wagons,d.rr_weight_mt||'',d.tps_weight_mt||''],
+    ['Event','FOIS (IST)','Station (IST)','Actual minus FOIS (min)'],...rows,
+    ['Detention (h:mm)',rkHm(rkHeld(d))],['Receipt basis',d.fo.placed?'Placement':'First inside sighting'],
+    ['Release basis','Disappearance from FOIS list'],['Status',rows.some(r=>r[3])?'Station corrected':'Times match'],['Remarks',d.remarks||'']
+  ]}]);
+}
 function rqEdit(r) {
   if (!r || RK.saving) return;
   RK.draft = Object.fromEntries(Object.entries(r).map(([k,v]) => [k,v == null ? '' : v]));
+  rkPrefill(RK.draft,r.fo);
   RK.error = RK.note = ''; RQ.mode='form'; rkShow();
 }
 function rqAfterSave(message) {
+  if(typeof rwInvalidateInside==='function') rwInvalidateInside();
   rqReset(); RK.draft = null; RK.busy = false; RK.data = null;
   RK.registerError=''; RQ.mode='pending'; RK.note=message; RK.error=''; rkShow();
   spLoad(true,true);
@@ -197,7 +240,7 @@ function rkOptions(d) {
       return `<button type="button" class="btn" data-ract="fois" data-index="${i}" aria-pressed="${chosen}"
         style="color:var(--ink);font-size:14px;display:flex;align-items:center;justify-content:space-between;gap:6px;width:100%;min-height:50px;margin:3px 0;padding:6px 10px;text-align:left;line-height:1.4;white-space:normal;${chosen ? 'border-color:var(--accent)' : ''}">
         <span style="min-width:0;overflow-wrap:anywhere"><b style="color:var(--accent)">${chosen ? '✓ ' : ''}RR ${esc(f.rr_no)}</b>
-        <small class="muted" style="display:block">${esc([f.source || f.src_short, date].filter(Boolean).join(' · '))}</small></span>
+        <small class="muted" style="display:block">${esc([f.source || f.src_short, date, f.fo?.release ? 'Released · review' : ''].filter(Boolean).join(' · '))}</small></span>
         <span class="num" style="text-align:right;white-space:nowrap">${wt ? fmt(wt,1) + ' MT' : '— MT'}
         <small class="muted" style="display:block">${Number(f.wagons) || '—'} wagons</small></span></button>`;
     }).join('')}</div>`;
@@ -232,6 +275,8 @@ function rkFoisPick(index) {
   const d = RK.draft;
   const f = d && rkFoisList(d)[index];
   if (!f) return;
+  d.receipt_time = d.release_date = d.release_time = '';
+  rkPrefill(d,f.fo);
   d.rr_no = f.rr_no;
   d.rr_weight_mt = rkWeight(f) || '';
   d.wagons = Number(f.wagons) || '';
@@ -270,10 +315,12 @@ function rkForm() {
     ${two(label('Rake release date', input('release_date', 'date', `max="${spIso(1)}"`)), label('Time (hh:mm)', input('release_time', 'time')))}
     ${rkBtn('Release now','release')}<small class="muted"> Leave blank while unloading.</small>
     ${note('held', hint.held)}
+    ${note('comparison',rkComparison(d))}
     ${RK_NUMBERS.map(num).join('')}
     ${note('diff', hint.diff)}
     ${label('Remarks (optional)', input('remarks', 'text', 'maxlength="300"'))}
     ${d.entered_by ? `<div class="note-src" style="margin-top:6px">Entered by ${esc(d.entered_by)}</div>` : ''}
+    <div id="rk_report">${rkReportButton(d)}</div>
     <div>${rkBtn(RK.saving ? 'Saving…' : d.id ? 'Save changes' : 'Save', 'save', true)} ${rkBtn(d.id ? 'Cancel' : 'Clear', 'clear')} ${d.id ? rkBtn('Delete', 'delete') : ''}</div></div>`}`;
 }
 
@@ -325,12 +372,12 @@ function rkExport() {
   const num = v => (v === '' || v === null || v === undefined || !isFinite(Number(v)) ? '' : Number(v));
   const day = iso => (iso ? iso.split('-').reverse().join('-') : '');
   const head = ['TPS', 'Source', 'RR number', 'Receipt date', 'Receipt time', 'Wagons', 'Release date', 'Release time', 'Detention (h:mm)',
-    'RR weight MT', 'TPS weight MT', 'Difference MT (TPS - RR)', 'Difference %', 'Remarks', 'Entered by'];
+    'RR weight MT', 'TPS weight MT', 'Difference MT (TPS - RR)', 'Difference %', 'Remarks', 'Entered by','FOIS receipt IST','FOIS release detected IST','Receipt Δ min','Release Δ min'];
   const body = rows.slice().sort((a, b) => (a.receipt_date + a.receipt_time).localeCompare(b.receipt_date + b.receipt_time)).map(r => {
     const rr = num(r.rr_weight_mt), tps = num(r.tps_weight_mt), both = rr > 0 && tps > 0, held = rkHeld(r);
     return [r.plant, r.source, String(r.rr_no || ''), day(r.receipt_date), r.receipt_time || '', num(r.wagons), day(r.release_date), r.release_time || '',
       held === null ? '' : rkHm(held), rr, tps, both ? Math.round((tps - rr) * 100) / 100 : '', both ? Math.round((tps - rr) / rr * 1e4) / 100 : '',
-      r.remarks || '', r.entered_by || ''];
+      r.remarks || '', r.entered_by || '',...rkTimeColumns(r)];
   });
   if ((RK.data.rows || []).length >= 1500) alert('Only the latest 1500 rakes of this period are included. Choose a shorter period for the rest.');
   xlsxSave(`Coal_rakes_${RK.data.from}_to_${RK.data.to}`, [{name: 'Rakes', rows: [head, ...body]}]);
@@ -351,7 +398,11 @@ function sRakeEntry() {
 
 const rkShow = () => { kRender(); window.scrollTo({top: 0}); };
 
-async function rkSave() {
+function rkReportButton(d) {
+  const rows = rkCompare(d);
+  return rows.length && rows.every(r=>r[3]!=='') ? rkBtn(rows.some(r=>r[3])?'Confirm corrections & export Excel':'Confirm times & export Excel','confirmTimes',true) : '';
+}
+async function rkSave(report=false) {
   if (RK.saving) return;
   const d = RK.draft, wagons = Number(d.wagons);
   RK.note = '';
@@ -363,15 +414,22 @@ async function rkSave() {
     : !Number.isInteger(wagons) || wagons < 1 || wagons > 200 ? 'Wagons must be a whole number from 1 to 200.'
     : !d.release_date !== !d.release_time ? 'Enter both the release date and time, or leave both empty.'
     : d.release_date && rkHeld(d) < 0 ? 'Release cannot be before receipt.' : '';
+  if (!RK.error && report && !rkReportButton(d)) RK.error='Complete both times and verify the RR.';
   if (RK.error) return rkShow();
+  const snapshot = {...d};
   RK.saving = true; kRender();
-  const {id, entered_by, ...fields} = d;
-  const r = await conCall('save_rake_receipt', {id, fields});
+  const {id, entered_by, ...fields} = snapshot;
+  const r = await conCall('save_rake_receipt', {id, fields, confirm_times:report});
   RK.saving = false;
   if (!r.ok) { RK.error = rkOutdated(r.error); return rkShow(); }
   if (d.receipt_date < RK.from) RK.from = d.receipt_date;
   if (d.receipt_date > RK.to) RK.to = d.receipt_date;
-  rqRemember(d); rqAfterSave(r.data.message || 'Saved');
+  if (typeof RW !== 'undefined') RW.rows = null;
+  rqRemember(snapshot); rqAfterSave(r.data.message || 'Saved');
+  if (report && r.data.times_checked) {
+    try { rkTimeReport(snapshot); } catch (_) { alert('Saved. Reopen the entry to retry the Excel report.'); }
+  } else if (report) alert('Saved. Update DSM Code.gs and refresh the entry to check FOIS times.');
+
 }
 
 async function rkDelete() {
@@ -397,6 +455,7 @@ document.addEventListener('click', e => {
     case 'receive': return rqNow('receipt');
     case 'release': return rqNow('release');
     case 'fois': return rkFoisPick(el.dataset.index);
+    case 'confirmTimes': return rkSave(true);
     case 'save': return rkSave();
     case 'delete': return rkDelete();
     case 'clear': RQ.mode='pending'; RK.draft = null; RK.error = ''; RK.note = ''; return kRender();
@@ -421,6 +480,8 @@ document.addEventListener('input', e => {
 
 function rkUpdateHints() {
   const hint = rkHints(RK.draft);
+  if ($('rk_comparison')) $('rk_comparison').innerHTML=rkComparison(RK.draft);
+  if ($('rk_report')) $('rk_report').innerHTML=rkReportButton(RK.draft);
   if ($('rk_held')) $('rk_held').innerHTML = hint.held;
   if ($('rk_diff')) $('rk_diff').innerHTML = hint.diff;
   if ($('rk_rrNote')) $('rk_rrNote').innerHTML = hint.rr;

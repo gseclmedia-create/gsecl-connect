@@ -115,13 +115,13 @@ async function rwXRakes() {
   const rows = (r.data.rows || []).filter(x => !lock || x.plant === lock).sort((a, b) => a.plant.localeCompare(b.plant) || (a.receipt_date + a.receipt_time).localeCompare(b.receipt_date + b.receipt_time));
   if (!rows.length) return alert('No rakes entered in this period.');
   const cnt = {}, head = ['SR', 'TPS', 'Rake no. (monthly)', 'Source / colliery', 'RR number', 'Wagons', 'Receipt date', 'Receipt time', 'Release date', 'Release time', 'Detention (h:mm)', 'Demurrage (h:mm)',
-    'RR weight MT', 'TPS weight MT', 'Difference MT', 'Remarks', 'Entered by'];
+    'RR weight MT', 'TPS weight MT', 'Difference MT', 'Remarks', 'Entered by','FOIS receipt IST','FOIS release detected IST','Receipt Δ min','Release Δ min'];
   const body = rows.map((x, i) => {
     const k = x.plant + x.receipt_date.slice(0, 7); cnt[k] = (cnt[k] || 0) + 1;
     const a = rwAt(x.receipt_date, x.receipt_time || '00:00'), b = rwAt(x.release_date, x.release_time), m = isNaN(b) ? null : Math.max(0, (b - a) / 60000);
     const rr = rwNum(x.rr_weight_mt), t = rwNum(x.tps_weight_mt);
     return [i + 1, x.plant, cnt[k], x.source, String(x.rr_no || ''), rwNum(x.wagons), rwDmy(x.receipt_date), x.receipt_time || '', rwDmy(x.release_date), x.release_time || '',
-      m === null ? '' : rwHm(m), m === null ? '' : rwHm(Math.max(0, m - RW.free * 60)), rr, t, rr !== '' && t !== '' ? Math.round((t - rr) * 100) / 100 : '', x.remarks || '', x.entered_by || ''];
+      m === null ? '' : rwHm(m), m === null ? '' : rwHm(Math.max(0, m - RW.free * 60)), rr, t, rr !== '' && t !== '' ? Math.round((t - rr) * 100) / 100 : '', x.remarks || '', x.entered_by || '',...rkTimeColumns(x)];
   });
   xlsxSave(`Coal_rake_entry_${p[0]}_to_${p[1]}`, [{name: 'Rake entry', rows: [head, ...body]}]);
 }
@@ -158,6 +158,80 @@ document.addEventListener('change', e => {
 
 // Summary tab: tables first (total, inside / in transit, washed / unwashed), then station-wise graphs.
 // The rake-wise detail now sits at the end of Rake entry.
+const rwInsideKey=r=>[r.rake_name,r.loading_time,r.raw_consignor,r.station_to].map(v=>String(v??'').trim()).join('|');
+function rwInvalidateInside(){
+  rwLive.at=0; rwLive.times={}; rwLive.generation++;
+}
+const rwLive = {generation:0, selection:'',at:0, busy:false, times:{}, free:7, mode:0};
+async function rwFetchInside() {
+  const keys=kRakes().filter(kInside).map(rwInsideKey).sort(), selection=JSON.stringify(keys), generation=rwLive.generation;
+  if (rwLive.busy || (selection===rwLive.selection && Date.now()-rwLive.at<55000) || typeof conCall!=='function') return;
+  rwLive.busy=true;
+  try {
+    const res=await conCall('rake_inside_times',{keys});
+    if(generation!==rwLive.generation) return;
+    if(res.ok) {
+      rwLive.times=res.data.times || {};
+      rwLive.free=Number(res.data.free)||7;
+    }
+  } catch (_) { /* offline: show available status times */ }
+  finally {
+    rwLive.busy=false;
+    if(generation===rwLive.generation){rwLive.at=Date.now();rwLive.selection=selection;}
+    else if($('rwInside')) setTimeout(rwFetchInside,0);
+  }
+  if ($('rwInside')) $('rwInside').innerHTML=rwInside(kRakes().filter(kInside));
+}
+function rwStatusTime(value) {
+  const m=String(value||'').trim().toUpperCase().match(/^(\d{1,4})[-/](\d{1,2}|[A-Z]{3})[-/](\d{2,4})[ T](\d{1,2}):(\d{2})/);
+  if(!m) return '';
+  let [,d,mo,y,h,mi]=m;
+  if(d.length===4) [y,d]=[d,y];
+  if(y.length===2)y='20'+y;
+  if(isNaN(+mo)) mo='JAN FEB MAR APR MAY JUN JUL AUG SEP OCT NOV DEC'.split(' ').indexOf(mo)+1;
+  const pad=x=>String(x).padStart(2,'0');
+  return y+'-'+pad(mo)+'-'+pad(d)+' '+pad(h)+':'+mi;
+}
+function rwInside(ins) {
+  const free=rwLive.free, now=Date.now();
+  const rows=ins.map(r=>{
+    const ref=rwLive.times[rwInsideKey(r)];
+    const ms=t=>Date.parse(String(t||'').replace(' ','T')+':00+05:30');
+    const stamp=ref?.stationReceipt || ref?.receipt || rwStatusTime(r.status_time);
+    const end=ref?.stationRelease || ref?.release || '';
+    const start=ms(stamp), stop=end?ms(end):now;
+    const mins=start<=stop && stop<=now && (ref || now-start<=3*864e5) ? Math.floor((stop-start)/60000) : null;
+    const from=ref?.stationReceipt?'Station':ref?.receipt&&!ref.placed?'First seen':'FOIS';
+    const to=ref?.stationRelease?'Station':'FOIS';
+    const short=t=>esc(t.slice(8,10)+'/'+t.slice(5,7)+' '+t.slice(11));
+    const timing=(Number.isFinite(start)?short(stamp)+' · '+from:'—')+
+      (end?'<br>Out '+short(end)+' · '+to:'');
+    return {r,mins,timing};
+  }).sort((a,b)=>(b.mins??-1)-(a.mins??-1));
+  return '<h2>Inside now · '+rows.length+'</h2>'+(rows.length?
+    '<div style="overflow:auto;max-height:244px"><table class="dt num" style="font-size:12px"><tr><th>TPS / rake</th><th>Times IST</th><th>Held</th><th>Demurrage</th></tr>'+
+    rows.map(({r,mins,timing})=>{
+      const dem=mins===null?null:Math.max(0,mins-Math.round(free*60));
+      return '<tr data-kact="rake" data-karg="'+esc(String(r.id))+'"><td><b>'+esc(r.station_to)+'</b><br>'+esc(r.rake_name||r.load_name||'—')+'</td><td>'+timing+'</td><td>'+(rwHm(mins)||'—')+'</td><td class="'+(dem>0?'neg':'')+'">'+(rwHm(dem)||'—')+'</td></tr>';
+    }).join('')+'</table></div><div class="note-src">Station times take priority. Held and demurrage in h:mm, with '+free+' free hours. Out stops the clock. — Check times.</div>':'No rakes inside.');
+}
+setInterval(()=>{
+  const box=$('rwInside');
+  if(box&&!document.hidden){box.innerHTML=rwInside(kRakes().filter(kInside));rwFetchInside();}
+},60000);
+document.addEventListener('click',e=>{
+  const b=e.target.closest('[data-rwchart]');
+  if(b){rwLive.mode=Number(b.dataset.rwchart);kRender();}
+});
+function rwMini(rows,acc) {
+  const mode=rwLive.mode, names=['Location','Coal type','Today'];
+  const labels=[['Inside','Transit'],['Washed','Unwashed','Other'],['Received','Released']][mode];
+  const colors=['#168467','#5267ca','#cf8423'];
+  const data=rows.map((a,i)=>({s:a.s,v:[ [a.i,a.t],a.x,[acc[i].rec,acc[i].rel] ][mode]}));
+  const max=Math.max(1,...data.map(a=>a.v.reduce((t,v)=>t+v,0)));
+  return '<div class="card"><div class="seg">'+names.map((n,i)=>'<button data-rwchart="'+i+'" aria-pressed="'+(i===mode)+'" class="'+(i===mode?'on':'')+'">'+n+'</button>').join('')+'</div><div class="note-src">'+labels.map((l,i)=>'<span style="color:'+colors[i]+'">●</span> '+l).join(' · ')+'</div>'+
+    data.map(({s,v})=>'<button data-kact="station" data-karg="'+esc(s)+'" style="display:grid;grid-template-columns:65px 1fr 65px;align-items:center;width:100%;min-height:34px;background:none;color:inherit;border:0;text-align:left;font-size:12px"><b>'+esc(s)+'</b><span style="display:flex;border-radius:5px;overflow:hidden;background:var(--soft)">'+v.map((n,i)=>'<i style="height:9px;background:'+colors[i]+';width:'+100*n/max+'%"></i>').join('')+'</span><span style="text-align:right">'+v.join(' / ')+'</span></button>').join('')+'</div>';
+}
 const rwCat = r => { const c = String(r.consignor_category || '').toLowerCase(); return c === 'washed' ? 0 : c === 'unwashed' ? 1 : 2; };
 const rwSplit = l => { const a = [0, 0, 0]; l.forEach(r => a[rwCat(r)]++); return a; };
 if (typeof kTabSum === 'function') {
@@ -177,6 +251,8 @@ if (typeof kTabSum === 'function') {
       h += `<div class="card"><h2>Station-wise ${kMore('tap to list')}</h2><div style="overflow-x:auto"><table class="dt num"><tr><th>Station</th><th>Total</th><th>Inside</th><th>Transit</th><th>Washed</th><th>Unwashed</th></tr>
         ${rows.map(a => `<tr data-kact="station" data-karg="${esc(a.s)}"><td>${esc(a.s)}</td><td><b>${a.n}</b></td><td>${a.i}</td><td>${a.t}</td><td>${a.x[0]}</td><td>${a.x[1]}${a.x[2] ? ' <span class="muted">+' + a.x[2] + '</span>' : ''}</td></tr>`).join('')}
         <tr class="hl"><td>Total</td><td>${rakes.length}</td><td>${ins.length}</td><td>${trn.length}</td><td>${rwSplit(rakes)[0]}</td><td>${rwSplit(rakes)[1]}</td></tr></table></div></div>`;
+      setTimeout(rwFetchInside,0);
+      h += '<div class="card" id="rwInside">'+rwInside(ins)+'</div>';
       const wash = [...new Set(rakes.map(r => r.mapped_consignor))].sort();
       h += `<div class="card"><h2>By washery / consignor</h2><div style="overflow-x:auto"><table class="dt num"><tr><th>Washery</th><th>Total</th><th>Inside</th><th>Transit</th></tr>${wash.map(w => { const all = rakes.filter(r => r.mapped_consignor === w), i = all.filter(kInside).length;
         return `<tr data-kact="washery" data-karg="${esc(w)}"><td>${esc(w)} <span class="src-tag">${esc(all[0].consignor_category || '')}</span></td><td>${all.length}</td><td>${i}</td><td>${all.length - i}</td></tr>`; }).join('')}</table></div></div>`;
@@ -185,16 +261,7 @@ if (typeof kTabSum === 'function') {
       const sm = k => acc.reduce((t, a) => t + a[k], 0);
       h += `<div class="card"><h2>Today's activity <span class="more" data-kact="tab" data-karg="act">History ›</span></h2><div style="overflow-x:auto"><table class="dt num"><tr><th>Station</th><th>Pre. day balance</th><th>Received</th><th>Released</th><th>Inside now</th></tr>${acc.map(a => `<tr><td>${esc(a.s)}</td><td>${a.prev}</td><td>${a.rec}</td><td>${a.rel}</td><td><b>${a.now}</b></td></tr>`).join('')}
         <tr class="hl"><td>Total</td><td>${sm('prev')}</td><td>${sm('rec')}</td><td>${sm('rel')}</td><td>${sm('now')}</td></tr></table></div></div>`;
-      if (typeof vzDonut === 'function') {
-        const C = {w: '#15803d', u: '#92400e', o: '#4f46e5'}, x = rwSplit(rakes);
-        h += `<div class="card"><h2>Graphical view</h2><div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center">
-          <div style="flex:1;min-width:160px">${vzDonut([{k: 'Inside station', n: ins.length, c: '#15803d'}, {k: 'In transit', n: trn.length, c: '#4f46e5'}], {label: 'rakes', size: 100, stroke: 15})}</div>
-          <div style="flex:1;min-width:160px">${vzDonut([{k: 'Washed', n: x[0], c: C.w}, {k: 'Unwashed', n: x[1], c: C.u}, {k: 'Other', n: x[2], c: C.o}], {label: 'by coal', size: 100, stroke: 15})}</div></div></div>
-          <div class="card"><h2>Inside / in transit by station</h2>${vzStack(rows.map(a => ({k: a.s, parts: [a.i, a.t], act: `data-kact="station" data-karg="${esc(a.s)}"`})), [{k: 'Inside', c: '#15803d'}, {k: 'In transit', c: '#4f46e5'}])}</div>
-          <div class="card"><h2>Washed / unwashed by station</h2>${vzStack(rows.map(a => ({k: a.s, parts: a.x, act: `data-kact="station" data-karg="${esc(a.s)}"`})), [{k: 'Washed', c: C.w}, {k: 'Unwashed', c: C.u}, {k: 'Other', c: C.o}])}</div>`;
-        const mv = st.map(s => ({k: s, parts: [today.filter(e => e.station === s && e.type === 'RECEIVED').length, today.filter(e => e.station === s && e.type === 'RELEASED').length]})).filter(r => r.parts[0] + r.parts[1]);
-        if (mv.length) h += `<div class="card"><h2>Today's movements</h2>${vzStack(mv, [{k: 'Received', c: '#0f766e'}, {k: 'Released', c: '#d97706'}])}</div>`;
-      }
+      h += rwMini(rows,acc);
       return h + `<div class="card"><h2>Saved data</h2><p class="muted" style="font-size:12.5px;margin:0">Rakes and indents from the last sync are kept on this phone and shown when there is no network. Rake-wise detail is at the end of Entry › Rake entry; Excel reports are on the Export page.</p>${kBtn('Clear saved rakes and sync again', 'wipe')}</div>`;
     } catch (e) { return kTabSum1(); }
   };

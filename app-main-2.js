@@ -1738,6 +1738,9 @@ $('accPass').addEventListener('click', () => { if (hasNative('changePassword')) 
 
 /** What's new in each version (Profile › About): interface and feature changes users notice, the newest first. */
 const RELEASE_NOTES = [
+  ['3.37.6', '18 Dec 2026', ['Coal Summary uses station receipt and release times for detention and demurrage, with FOIS times for missing entries.']],
+  ['3.37.5', '18 Dec 2026', ['Review FOIS times in Rake entry and export station corrections. Coal Summary shows inside rakes, detention and estimated demurrage.']],
+  ['3.37.4', '18 Dec 2026', ['The solar relay phone checks GRIDConnect for measured MW, then uses available daily meter history to calculate output. Estimates and held readings show their source and time.']],
   ['3.37.3', '18 Dec 2026', ['Solar now separates Dhuvaran I and II, shows each reading’s source and time, and distinguishes missing or delayed readings from zero output. The relay phone collects solar data independently of SLDC.']],
   ['3.37.2', '18 Dec 2026', ['Coal → Entry → Rake entry remembers your TPS and shows pending receipts and unloading rakes separately. Tap an RR to fill the form, use Receive now or Release now, and review the time before saving.', 'Set a detention reminder and review missing TPS weights and weight differences in the register. The RR list refreshes separately from the register.']],
   ['3.37.1', '18 Dec 2026', ['Coal → Entry starts fetching RR numbers in the background. Select a TPS to see matching receipts in a compact list. Tap a receipt to fill the rake details.']],
