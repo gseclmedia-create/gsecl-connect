@@ -220,6 +220,7 @@ async function soLoad(force = false) {
 function soRender() {
   const box = $('soBody');
   if (!box || !$('v-solar').classList.contains('on')) return;
+  if (!HS.so && HS.sd && !window.SOLAR_ONLY) { box.innerHTML = HS.slPlant ? slPlantView() : slCard(); return; }
   if (!HS.so) { box.innerHTML = HS.soErr ? `<div class="card"><div class="empty">${esc(HS.soErr)}</div></div>` : '<div class="sk" style="height:220px"></div>'; return; }
   const d = HS.so, yday = hsIso(-1), sites = d.sites, edit = new Set(d.edit_sites || []);
   const muOf = (date, site) => { const x = d.entries.find(e => e.date === date && e.site === site); return x ? x.mu : null; };
@@ -231,7 +232,7 @@ function soRender() {
   if (!d.outside) {
     const yT = dayTot(yday), mStart = yday.slice(0, 8) + '01', mtd = d.entries.filter(e => e.date >= mStart && e.date <= yday).reduce((t, e) => t + e.mu, 0);
     const g = d.gsecl_mu || {}, gY = g[yday] ?? null, cuf = yT !== null && cap ? yT * 1000 / (cap * 24) * 100 : null;
-    h += `<div class="card"><h2>GSECL solar <span class="more muted" style="font-weight:500;font-size:11.5px">${sites.filter(s => s.active).length} sites · ${fmt(cap, 2)} MW</span></h2>
+    h += `<div class="card"><h2>Daily entries · GSECL solar <span class="more muted" style="font-weight:500;font-size:11.5px">${sites.filter(s => s.active).length} sites · ${fmt(cap, 2)} MW</span></h2>
       <div class="tstats" style="grid-template-columns:repeat(2,1fr)">
         <div><span>Solar ${hsDay(yday)}</span><b class="num">${fmt(yT, 3)}</b><small>MU${cuf !== null ? ' · CUF ' + fmt(cuf, 1) + '%' : ''}</small></div>
         <div><span>Solar this month</span><b class="num">${fmt(mtd, 3)}</b><small>MU till ${hsDay(yday)}</small></div>
@@ -239,7 +240,7 @@ function soRender() {
         <div><span>GSECL incl. solar</span><b class="num">${gY !== null ? fmt(gY + (yT || 0), 2) : '—'}</b><small>MU ${hsDay(yday)}</small></div>
       </div></div>`;
     const days = Array.from({length: 31}, (_, i) => hsIso(i - 31)).map(dt => ({date: dt, mu: dayTot(dt), gsecl: g[dt] ?? null}));
-    h += `<div class="card"><h2>Solar generation · last 31 days</h2>${hsBars(days, 'mu', '#f59e0b', 'MU', 'GSECL solar generation, last 31 days')}
+    h += `<div class="card"><h2>Daily entries · last 31 days</h2>${hsBars(days, 'mu', '#f59e0b', 'MU', 'GSECL solar generation, last 31 days')}
       <div style="overflow-x:auto;margin-top:8px"><table class="dt num"><tr><th>Date</th><th>Solar MU</th><th>GSECL (SLDC) MU</th><th>GSECL incl. solar MU</th></tr>
       ${[...days].reverse().slice(0, 10).map(x => `<tr><td>${hsDay(x.date)}</td><td>${fmt(x.mu, 3)}</td><td>${fmt(x.gsecl, 2)}</td><td><b>${x.gsecl !== null ? fmt(x.gsecl + (x.mu || 0), 2) : '—'}</b></td></tr>`).join('')}</table></div>
       ${csvBtn('soDays', 'GSECL_solar_generation', ['Date', 'Solar MU', 'GSECL (SLDC) MU', 'GSECL incl. solar MU'].concat(sites.map(s => s.name + ' MU')), days.map(x => [x.date, x.mu, x.gsecl, x.gsecl !== null ? +(x.gsecl + (x.mu || 0)).toFixed(3) : null].concat(sites.map(s => muOf(x.date, s.site)))))}</div>`;
@@ -248,7 +249,7 @@ function soRender() {
   // the daily generation dashboard (PDF): solar, hydro and coal figures of the day (dashimp.js)
   if (!d.outside && (edit.size || d.admin) && typeof diCard === 'function') h += diCard();
   // sites
-  h += `<div class="card"><h2>${d.outside ? 'Your solar sites' : 'Solar sites'}</h2>${sites.length ? `<div style="overflow-x:auto"><table class="dt num"><tr><th style="text-align:left">Site</th><th>MW</th><th>${hsDay(yday)} MU</th><th>CUF</th><th>Month MU</th>${d.admin ? '<th></th>' : ''}</tr>
+  h += `<div class="card"><h2>${d.outside ? 'Your solar sites' : 'Daily entry sites'}</h2>${sites.length ? `<div style="overflow-x:auto"><table class="dt num"><tr><th style="text-align:left">Site</th><th>MW</th><th>${hsDay(yday)} MU</th><th>CUF</th><th>Month MU</th>${d.admin ? '<th></th>' : ''}</tr>
     ${sites.map(s => { const y = muOf(yday, s.site), mt = d.entries.filter(e => e.site === s.site && e.date.slice(0, 7) === yday.slice(0, 7)).reduce((t, e) => t + e.mu, 0), pk = (d.entries.find(e => e.site === s.site && e.date === yday) || {}).peak_mw;
       return `<tr style="${s.active ? '' : 'opacity:.55'}"><td style="text-align:left"><b>${esc(s.name)}</b><small style="display:block">${esc(s.site)}${s.location ? ' · ' + esc(s.location) : ''}${s.active ? '' : ' · inactive'}</small></td><td>${fmt(s.capacity_mw, 2)}</td>
         <td>${fmt(y, 3)}${pk ? `<small style="display:block">peak ${fmt(pk, 2)} MW</small>` : ''}</td><td>${y !== null && s.capacity_mw ? fmt(y * 1000 / (s.capacity_mw * 24) * 100, 1) + '%' : '—'}</td><td>${fmt(mt, 3)}</td>
@@ -368,9 +369,9 @@ function soShow() { soRender(); soLoad(); slLoad(); }
 
 HS.sl = null; HS.slAt = 0; HS.slBusy = false; HS.slErr = ''; HS.slPlant = '';
 async function slLoad(force = false) {
-  if (HS.slBusy || typeof conCall !== 'function' || (!force && Date.now() - HS.slAt < 25e3)) return;
+  if (window.SOLAR_ONLY || HS.slBusy || typeof conCall !== 'function' || (!force && Date.now() - HS.slAt < 25e3)) return;
   HS.slBusy = true;
-  const r = await conCall('solar_live', {});
+  const r = await conCall('solar_live', {force});
   HS.slBusy = false; HS.slAt = Date.now();
   if (r.ok) { HS.sd = r.data; HS.sl = r.data.plants || []; HS.slErr = ''; } else HS.slErr = /unknown action/i.test(r.error) ? 'Live plant data needs the new Code.gs (paste and deploy a new version).' : r.error;
   soRender();
@@ -391,9 +392,6 @@ document.head.insertAdjacentHTML('beforeend', `<style>
 </style>`);
 
 const SL_COL = {Running: '#15803d', Low: '#d97706', Offline: '#be123c', Idle: '#94a3b8', 'No data': '#cbd5e1'};
-/** GSECL solar stations that publish no live web export the service can read: shown with capacity only. */
-const SL_NOLINK = [['Dhuvaran', 75], ['Jambudiyavidi', 41.03], ['KLTPS', 35], ['Songadh', 45], ['Mora', 16], ['Vitthalpar', 15], ['Vasundhara', 14.18], ['Bhojapara', 13]];
-
 /** Value of the first row whose name matches, from one plant's groups. */
 const slVal = (p, re) => { for (const g of p.groups || []) for (const r of g.rows) if (re.test(r[0])) return r[1]; return null; };
 const slN = v => v !== null && v !== undefined;
@@ -433,30 +431,13 @@ function slCols(items, max) {
 }
 const slHead = (t, sub) => `<h2>${t} <span class="more muted" style="font-weight:500;font-size:11.5px">${sub || ''}</span></h2>`;
 
-function slCard() {
-  const P = HS.sl;
-  if (!P) return HS.slErr ? `<div class="card"><h2>Solar plants · live</h2><div class="empty">${esc(HS.slErr)}</div></div>` : '<div class="sk" style="height:220px"></div>';
-  const live = P.filter(p => !p.error), tot = live.reduce((t, p) => t + (slVal(p, /^OGVCB ACTIVE POWER/i) || 0), 0), today = live.reduce((t, p) => t + (slToday(p) || 0), 0);
-  const capLive = live.reduce((t, p) => t + slCap(p), 0), capAll = live.every(p => slCap(p));
-  const tiles = P.map(p => { const mw = slVal(p, /^OGVCB ACTIVE POWER/i), cap = slCap(p), st = slPcus(p).list, run = st.filter(x => x.status === 'Running').length;
-    return `<div class="sl-tile" data-hact="slplant" data-harg="${esc(p.id)}">${slScene(cap ? mw / cap : mw > 1 ? 1 : 0, slVal(p, /Irradiance Tilted/i), 100)}
-      <div style="display:flex;gap:8px;align-items:center;margin-top:6px">${cap && !p.error ? vzRing((mw || 0) / cap * 100, {size: 62, stroke: 7, color: '#f59e0b'}) : ''}
-      <div><b>${esc(p.short || p.name)}</b>${p.error ? `<small>${esc(p.error)}</small>` : `<b class="num" style="font-size:20px;color:var(--accent)">${fmt(mw, 1)} MW</b><small>today ${fmt(slToday(p), 1)} MWh${st.length ? ' · PCU ' + run + '/' + st.length : ''}</small>`}</div></div></div>`; }).join('');
-  const caps = P.map(p => ({k: p.short || p.name, v: slCap(p), label: slCap(p) ? fmt(slCap(p)) + ' MW · live' : 'live', c: '#f59e0b'}))
-    .concat(SL_NOLINK.map(([k, mw]) => ({k, v: mw, label: fmt(mw) + ' MW · no live link', c: '#94a3b8'}))).sort((a, b) => b.v - a.v);
-  return `<div class="card">${slHead('Solar plants · live', 'tap a plant · every 30 s')}
-      ${vzKpis([{k: 'Live output now', v: fmt(tot, 1) + ' MW', sub: capAll && capLive ? fmt(tot / capLive * 100, 0) + '% of ' + fmt(capLive) + ' MW' : live.length + ' plant(s) with live link', tone: 'ok'},
-        {k: 'Generation today', v: fmt(today, 1) + ' MWh', sub: 'live plants'}], 2)}
-      <div class="sl-tiles">${tiles}</div>${HS.slErr ? `<div class="note-src">${esc(HS.slErr)}</div>` : ''}</div>
-    <div class="card">${slHead('All solar stations', 'capacity')}${vzBars(caps)}</div>`;
-}
-
 function slPlantView() {
   const p = (HS.sl || []).find(x => x.id === HS.slPlant);
   let h = `<div style="margin-bottom:8px">${hsBtn('‹ Solar', 'slback', '')}</div>`;
   if (!p) return h + '<div class="sk" style="height:220px"></div>';
   if (p.error) return h + `<div class="card"><h2>${esc(p.name)}</h2><div class="empty">${esc(p.error)}</div></div>`;
-  const v = re => slVal(p, re), cap = slCap(p), mw = v(/^OGVCB ACTIVE POWER/i), irr = v(/Irradiance Tilted/i), {list, med} = slPcus(p), cnt = s => list.filter(x => x.status === s).length;
+  const fleetRow = HS.sd?.fleet?.find(r => r.id === p.id);
+  const v = re => slVal(p, re), cap = slCap(p), mw = fleetRow?.mwNow ?? v(/^OGVCB ACTIVE POWER/i), irr = v(/Irradiance Tilted/i), {list, med} = slPcus(p), cnt = s => list.filter(x => x.status === s).length;
   const ac = list.reduce((t, x) => t + (x.ac || 0), 0) / 1000, dc = list.reduce((t, x) => t + (x.dc || 0), 0) / 1000;
 
   // power flow: sun → panels → inverters → grid
@@ -473,7 +454,7 @@ function slPlantView() {
   h += `<div class="card">${slHead(esc(p.name), 'as on ' + esc(String(p.at).slice(11, 16)))}${slScene(cap ? mw / cap : mw > 1 ? 1 : 0, irr, 120)}
     <div style="display:flex;justify-content:space-around;text-align:center;margin:8px 0">
       <div><b class="num" style="font-size:24px;color:var(--accent)">${fmt(mw, 2)}</b><div class="muted" style="font-size:11.5px">MW now</div></div>
-      <div><b class="num" style="font-size:24px">${fmt(slToday(p), 1)}</b><div class="muted" style="font-size:11.5px">MWh today</div></div></div>
+      <div><b class="num" style="font-size:24px">${slV(fleetRow ? fleetRow.energy : slToday(p), 4)}</b><div class="muted" style="font-size:11.5px">MWh today</div></div></div>
     ${flow}<div class="vz-rings" style="margin-top:12px">${rings.join('')}</div></div>`;
 
   if (list.length) {
@@ -534,16 +515,30 @@ document.addEventListener('click', e => {
   svg.parentNode.querySelector('.slr').textContent = slAt96(i) + SL_SER.filter(([k]) => slBlocks[k] && !HS.slOff[k]).map(([k, n]) => ' · ' + n + ' ' + slV(slBlocks[k][i], 2)).join('');
 }));
 const slAlarms = list => list.length ? `<div class="card">${slHead('Alarms', list.length)}${list.map(a => `<div style="padding:4px 0;font-size:12.5px;color:${a.level === 'critical' ? '#be123c' : '#b45309'}">${a.level === 'critical' ? '⛔' : '⚠️'} ${esc(a.text)}</div>`).join('')}</div>` : '';
-slCard = function () {
+const slStamp = at => at ? new Date(at).toLocaleString('en-GB',{day:'2-digit',month:'short',hour:'2-digit',minute:'2-digit',timeZone:'Asia/Kolkata'}) + ' IST' : 'No reading';
+function slSum(plants, key) {
+  const values = plants.map(p => p[key]).filter(v => v != null && v !== '' && Number.isFinite(+v));
+  return values.length ? values.reduce((a,v) => a + Number(v),0) : null;
+}
+function slCard() {
   const D = HS.sd;
   if (!D) return HS.slErr ? `<div class="card"><h2>Solar plants · live</h2><div class="empty">${esc(HS.slErr)}</div></div>` : '<div class="sk" style="height:220px"></div>';
-  const F = D.fleet || [], sum = k => F.reduce((t, p) => t + (p.status === 'stale' && k === 'mwNow' ? 0 : +p[k] || 0), 0);
-  return `<div class="card">${slHead('Solar plants · live', 'tap a plant')}
-    ${vzKpis([{k: 'Live output now', v: fmt(sum('mwNow'), 1) + ' MW', sub: F.filter(p => p.status !== 'nodata').length + ' of ' + F.length + ' plants reporting', tone: 'ok'}, {k: 'Generation today', v: fmt(sum('energy'), 1) + ' MWh', sub: fmt(sum('mw'), 0) + ' MW installed'}], 2)}
-    <div class="sl-tiles">${F.map(p => `<div class="sl-tile" data-hact="slplant" data-harg="${esc(p.id)}"><b>${esc(p.name)}</b><b class="num" style="font-size:19px;color:var(--accent)">${slV(p.mwNow)} MW</b><small>${slV(p.mw, 0)} MW · ${slV(p.energy)} MWh</small>
-      <div style="height:5px;background:var(--soft);border-radius:3px;margin-top:5px"><div style="height:5px;border-radius:3px;background:#d97706;width:${Math.max(0, Math.min(100, (+p.mwNow || 0) / (p.mw || 1) * 100))}%"></div></div>
-      <small>${({nodata: 'no data', stale: 'old reading', generating: 'generating', idle: 'idle'})[p.status] || ''}</small></div>`).join('')}</div>
-    ${HS.slErr ? `<div class="note-src">${esc(HS.slErr)}</div>` : ''}</div>${slAlarms(D.alarms || [])}`;
+  const F = D.fleet || [], power = slSum(F,'mwNow'), energy = slSum(F,'energy');
+  const reporting = F.filter(p => p.mwNow != null), stale = reporting.filter(p => p.status === 'stale');
+  const names = Object.fromEntries(F.map(p => [p.id,p.name]));
+  const labels = {nodata:'No reading',stale:'Stale',generating:'Generating',idle:'Idle'};
+  return `<div class="card">${slHead('Solar plants · live', F.length + ' plants')}
+    ${vzKpis([{k:'Fleet output',v:slV(power,2)+' MW',sub:reporting.length+' of '+F.length+' reporting · '+stale.length+' stale'},
+        {k:'Generation today',v:slV(energy == null ? null : energy/1000,4)+' MU',sub:slV(energy,2)+' MWh · '+F.filter(p=>p.energy!=null).length+' plants'}],2)}
+    <div class="note-src">${slV(slSum(F,'mw'),2)} MW installed · Last relay ${slStamp(D.status?.relayAt)}${stale.length?' · Includes last known MW for stale plants.':''}</div>
+    ${HS.slErr ? '<div class="neg">'+esc(HS.slErr)+'</div>' : ''}
+    <div class="sl-tiles">${F.map(p => `<div class="sl-tile" data-hact="slplant" data-harg="${esc(p.id)}">
+      <b>${esc(p.name)}</b><b class="num" style="font-size:19px;color:var(--accent)">${slV(p.mwNow,2)} MW</b>
+      <small>${slV(p.mw,Number.isInteger(p.mw)?0:2)} MW installed · ${slV(p.energy,4)} MWh</small>
+      <div style="height:5px;background:var(--soft);border-radius:3px;margin:5px 0"><div style="height:100%;border-radius:3px;background:#d97706;width:${Math.max(0,Math.min(100,(+p.mwNow||0)/(p.mw||1)*100))}%"></div></div>
+      <small>${labels[p.status]||''} · ${esc(p.mwSrc||'—')}<br>${slStamp(p.at)}</small></div>`).join('')}</div>
+    ${csvBtn('solarFleet','GSECL_solar_fleet',['Plant','Capacity MW','Output MW','Energy MWh','CUF %','MW source','Energy source','Reading IST','Status'],F.map(p=>[p.name,p.mw,p.mwNow,p.energy,p.cuf,p.mwSrc,p.eSrc,slStamp(p.at),p.status]))}
+    </div>${slAlarms((D.alarms||[]).map(a=>({...a,text:(names[a.plant]||a.plant)+' · '+a.text})))}`;
 };
 const slScadaView = slPlantView;
 slPlantView = function () {
@@ -552,8 +547,8 @@ slPlantView = function () {
   const full = p && !p.error && (p.groups || []).some(g => g.rows.length);
   let h = full ? slScadaView() : `<div style="margin-bottom:8px">${hsBtn('‹ Solar', 'slback', '')}</div>`;
   if (!f) return h;
-  h += `<div class="card">${slHead(esc(f.name), f.at ? 'as on ' + esc(String(f.at).slice(11, 16)) : 'no reading yet')}
-    ${vzKpis([{k: 'Output now', v: slV(f.mwNow) + ' MW', sub: 'of ' + slV(f.mw, 0) + ' MW'}, {k: 'Energy today', v: slV(f.energy) + ' MWh', sub: 'CUF ' + slV(f.cuf) + '%'}, {k: 'Forecast accuracy', v: slV(f.acc) + '%', sub: 'PR ' + slV(f.pr) + '%'}, {k: 'DSM today', v: '₹ ' + slV(f.dsm, 0), sub: 'GHI ' + slV(f.ghiW, 0) + ' W/m²'}], 2)}
+  h += `<div class="card">${slHead(esc(f.name), slStamp(f.at))}
+    ${vzKpis([{k: 'Output now', v: slV(f.mwNow,2) + ' MW', sub: esc(f.mwSrc || 'No reading') + ' · ' + slV(f.mw,2) + ' MW installed'}, {k: 'Energy today', v: slV(f.energy,4) + ' MWh', sub: esc(f.eSrc || '—') + ' · CUF ' + slV(f.cuf,2) + '%'}, {k: 'Forecast accuracy', v: slV(f.acc) + '%', sub: 'PR ' + slV(f.pr) + '%'}, {k: 'DSM today', v: '₹ ' + slV(f.dsm, 0), sub: 'GHI ' + slV(f.ghiW, 0) + ' W/m²'}], 2)}
     ${slChart(slBlocks)}</div>`;
   const days = (D.days || []).filter(d => d.plant === id && d.energy != null).sort((a, b) => a.date < b.date ? -1 : 1);
   if (days.length) { const top = Math.max(1, ...days.map(d => +d.energy));

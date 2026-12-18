@@ -179,6 +179,8 @@
     },
   };
   async function api(action, params) {
+    // Read directly from the same Sheet as the phone relay and rake editor.
+    if (['rake_available_rr', 'rake_receipts', 'solar_live'].includes(action)) return apiGoogle(action, params, true);
     if (Session.token && !LOGBOOK) { const r = await SRV.tryCall(action, params || {}); if (r) { SRV.note(action, params, 'server'); return r; } }
     return apiGoogle(action, params);
   }
@@ -204,7 +206,7 @@
       return save ? { __direct: 1, success: false, error: 'The save could not be confirmed. Please check the list before saving again.', code: 0 } : null;
     }
   }
-  async function apiGoogle(action, params) {
+  async function apiGoogle(action, params, sheetOnly = false) {
     const url = CFG.scriptUrl;
     if (!url) return { ok: false, data: null, error: 'This copy of the web app is not configured (config.js).', code: 0 };
     const body = Object.assign({}, params || {}, { action });
@@ -212,7 +214,7 @@
     body.device_id = deviceId; body.device_name = deviceName;
     body.app_kind = KIND; body.app_ver = CFG.version || '';
     body.fg = document.visibilityState === 'visible' ? 1 : 0;   // only a page on screen counts as "live"    // the service can refuse an out-of-date copy and lists the versions in use
-    let j = await direct(action, body);
+    let j = sheetOnly ? null : await direct(action, body);
     if (j) { if (!LOGBOOK) SRV.last[action] = 'server'; }
     else try {
       const ctl = new AbortController(), timer = setTimeout(() => ctl.abort(), 90000);

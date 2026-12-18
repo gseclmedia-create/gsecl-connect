@@ -542,6 +542,8 @@ function sTabEntry() {
   if (!SP.data && !SP.busy && !SP.error) { spLoad(); return '<div class="sk" style="height:120px"></div>'; }
   if (!SP.data) return spMsg();
   if (!SP.data.can_edit) return `<div class="card">${spEmpty('You have not been given permission to enter coal data.')}</div>`;
+  // Start the shared register request while the employee chooses an entry form.
+  if (SP.form !== "rake" && (!SP.data.lock || RK_PLANTS.includes(SP.data.lock))) rkPrefetch();
   const seg = `<div class="seg" style="margin-bottom:10px;padding:3px">${[['stock', 'Coal / lignite stock'], ['unload', 'Rake unloading status'], ['rake', 'Rake entry']]
     .map(([k, label]) => `<button class="${SP.form === k ? 'on' : ''}" data-sact="form" data-sarg="${k}" style="padding:8px 4px;font-size:12.5px">${label}</button>`).join('')}</div>`;
   if (SP.form === 'rake') return seg + sRakeEntry();
