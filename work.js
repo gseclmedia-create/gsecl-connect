@@ -8,6 +8,8 @@ const W_PAGES = [
   ['stations', 'Stations & units', 'Installed capacity, units, make and status', 'stations', 'view'],
   ['boilers', 'Boiler certificates', 'Expiry dates and extensions', 'boilers', 'view'],
   ['pafafc', 'PAF & fixed cost (AFC) recovery', 'Daily, MTD and YTD PAF and PLF by PPA group (CERC formulas), AFC loss, asking rate', 'outages', 'view'],
+  ['gerc', 'GERC tariff norms & fixed cost', 'Approved annual fixed charges and PAF, PLF, APC, heat-rate and SFOC targets by station', 'everyone', 'view'],
+  ['morningrep', 'Morning management dashboard', 'Single-page daily generation, AFC recovery, coal stock and Gujarat grid summary', 'everyone', 'view'],
   ['aohplan', 'AOH / COH planning', 'Planned shutdowns by financial year, with the boiler certificate check', 'stations', 'view'],
   ['efficiency', 'Efficiency', 'Year-wise performance figures by station and unit', 'efficiency', 'view'],
   ['outreg', 'Outage register', 'Trips, planned and reserve shutdowns, with hours', 'outages', 'view'],
@@ -26,10 +28,11 @@ const W_PAGES = [
 const W_UNIT_STATUS = ['In service', 'Under shutdown', 'Decommissioned'];
 /** Icon (connect.js CON_IC) and group of each tool. */
 const W_IC = {stations: ['plant', '#0f766e'], boilers: ['boiler', '#b45309'], pafafc: ['coin', '#15803d'], aohplan: ['cal', '#4f46e5'], efficiency: ['gauge', '#0369a1'],
+  gerc: ['report', '#1d4ed8'], morningrep: ['chart', '#0f766e'],
   outreg: ['list', '#be123c'], meritreg: ['chart', '#7c3aed'], capacity: ['pie', '#0891b2'], dataexp: ['report', '#15803d'], u8: ['live', '#dc2626'],
   pubcirc: ['doc', 'var(--accent)'], pubnews: ['photo', 'var(--brand2)'], pubnote: ['send', '#2563eb'],
   admin: ['idcard', '#475569'], activity: ['pulse', '#0d9488'], devreq: ['check', '#16a34a'], mgmtrep: ['report', '#9333ea']};
-const W_GROUPS = [['Plant & performance', p => p[4] === 'view'], ['Publish', p => p[0].startsWith('pub')], ['Administration', p => p[4] === 'edit' && !p[0].startsWith('pub')]];
+const W_GROUPS = [['GERC', p => p[0] === 'gerc'], ['Management reports', p => p[0] === 'morningrep' || p[0] === 'mgmtrep'], ['Plant & performance', p => p[4] === 'view' && !['gerc','morningrep'].includes(p[0])], ['Publish', p => p[0].startsWith('pub')], ['Administration', p => p[4] === 'edit' && !p[0].startsWith('pub') && p[0] !== 'mgmtrep']];
 /** One tool as a row with its icon: act 'tool' (from the Connect hub) or 'open' (inside Tools). */
 const wToolRow = (p, act = 'open') => {
   const [ic, col] = W_IC[p[0]] || ['list', 'var(--accent)'], attr = act === 'tool' ? `data-cact="tool" data-carg="${p[0]}"` : `data-wact="open" data-warg="${p[0]}"`;
@@ -144,6 +147,7 @@ async function wOpen(page, force = false) {
   if (page === 'u8') { W.page = ''; return show('u8'); }          // its own view (wtps8.js), back to Connect from there
   if (page === 'admin') return wAdminLoad();
   if (page === 'pafafc' && typeof pafLoad === 'function') { PF.group = ''; return pafLoad(force); }
+  if (page === 'morningrep' && typeof mrLoad === 'function') return mrLoad(force);
   if (W_LOADS[page]) return wLoad(W_LOADS[page][0], W_LOADS[page][1], {}, W_LOADS[page][2], force);
   if (page === 'outreg') return W.data.opackOff ? wOutages(false, true) : oLoad(force);
   if (page === 'pubcirc' || page === 'pubnews' || page === 'pubnote') { if (!C.dir) await conLoadDirectory(false); return wStartForm(page); }
@@ -354,9 +358,10 @@ const wEvCol = {in: 'var(--run)', bad: 'var(--forced)', dev: 'var(--rsd)'};
 function wMgmtReport() {
   const y = new Date(Date.now() - 864e5), iso = wIso(y);
   return wMsg() + `<div class="card"><h2>Daily management report</h2>
-    <div class="vals" style="margin-bottom:10px">One PDF with the day's GSECL generation (energy, peak, PLF by station), unit outages, the latest DSM week and FY to date, coal stock and safety. It is e-mailed every morning to the addresses in the AppSettings tab of the Google Sheet (REPORT_TO).</div>
+    <div class="vals" style="margin-bottom:10px">Export the one-page dashboard or detailed report. Both are emailed together to REPORT_TO once solar and next-morning coal file entries are confirmed, between 07:00 and noon IST.</div>
     <label style="display:block;font-size:12px;color:var(--muted)">Day<input class="search" id="wRepDay" type="date" value="${W.sel.repday || iso}" max="${wIso()}" style="margin:4px 0 10px"></label>
-    ${wBtn(W.busy ? 'Preparing…' : 'Open report (PDF)', 'openrep', '', true)}
+    ${wBtn('Morning dashboard PDF', 'openbrief', '', true)}
+    ${wBtn(W.busy ? 'Preparing…' : 'Detailed report PDF', 'openrep', '', true)}
     <div class="note-src">Generation figures come from the SLDC readings the service records every 15 minutes from the day it was set up; DSM from the weeks the app has read on phones with DSM access.</div></div>`;
 }
 
@@ -531,7 +536,7 @@ async function wSave() {
 function wTab() {
   if (W.form) return wBack('Back') + wFormHtml(W.form.title, W.form.fields, W.form.saveLabel) + (W.form.extra ? `<div class="card">${W.form.extra}</div>` : '');
   if (!W.page) return wMsg() + wMenu();
-  const body = {dataexp: typeof wDataExp === 'function' ? wDataExp : null, stations: wStations, boilers: wBoilers, efficiency: wEfficiency, outreg: W.data.opackOff ? wOutReg : oReg, meritreg: wMerit, capacity: wCapacity, admin: wAdmin, activity: wActivity, devreq: wDevReq, mgmtrep: wMgmtReport, aohplan: typeof wPlan === 'function' ? wPlan : null, pafafc: typeof wPafAfc === 'function' ? wPafAfc : null}[W.page];
+  const body = {dataexp: typeof wDataExp === 'function' ? wDataExp : null, stations: wStations, boilers: wBoilers, efficiency: wEfficiency, outreg: W.data.opackOff ? wOutReg : oReg, meritreg: wMerit, capacity: wCapacity, admin: wAdmin, activity: wActivity, devreq: wDevReq, mgmtrep: wMgmtReport, aohplan: typeof wPlan === 'function' ? wPlan : null, pafafc: typeof wPafAfc === 'function' ? wPafAfc : null, gerc: typeof wGerc === 'function' ? wGerc : null, morningrep: typeof wMorningReport === 'function' ? wMorningReport : null}[W.page];
   const stamp = W_LOADS[W.page] && W.stamp && W.stamp[W_LOADS[W.page][0]];
   return wBack() + (W.page === 'admin' ? '' : wMsg())
     + (stamp ? `<div class="note-src" style="text-align:center;margin:0 0 8px">${W.busy ? `Reading ${conSrc('outages')}…` : `Read from ${conSrc('outages')} ` + wAgo(stamp)} · <a data-tact="reload">Refresh</a></div>` : '')
@@ -616,11 +621,12 @@ document.addEventListener('click', async e => {
       alert(r.data.message); W.form = null; return wOpen('admin', true);
     }
     case 'aev': W.sel.aev = arg; return conRender();
+    case 'openbrief':
     case 'openrep': {
       if (W.busy) return;
       W.sel.repday = $('wRepDay').value || '';
       W.busy = true; W.error = ''; conRender();
-      const r = await conAsk(id => Connect.openReport(id, W.sel.repday));
+      const r = await conAsk(id => Connect.openPdf(id,'mgmt_report',JSON.stringify({day:W.sel.repday,kind:el.dataset.wact==='openbrief'?'dashboard':'detail'})));
       W.busy = false;
       if (!r.ok) W.error = r.error || 'Could not make the report';
       return conRender();

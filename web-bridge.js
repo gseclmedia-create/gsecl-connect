@@ -97,12 +97,22 @@
   // ---------------------------------------------------------------- the service
   const OWN_RECORD = ['me', 'home', 'update_profile', 'upload_photo', 'totp_confirm', 'totp_disable'];
   /** An out-of-date copy (the service answered 426): the offline cache is dropped and the page loaded again, once a minute at most. */
+  let updateBlocked=false;
   async function freshCopy() {
+    if(updateBlocked) return;
+    updateBlocked=true;
+    Session.signOut(false);
+    const lock=document.createElement('div');
+    lock.style.cssText='position:fixed;inset:0;z-index:2147483647;display:grid;place-content:center;background:#10243c;color:white;text-align:center;padding:24px';
+    lock.innerHTML='<h2>Update required</h2><p>Sign in again after the latest web app loads.</p><button style="padding:14px">Reload latest version</button>';
+    const reload=()=>{const u=new URL(location.href);u.searchParams.set('update',Date.now());location.replace(u.href)};
+    lock.querySelector('button').onclick=reload;
+    document.body.replaceChildren(lock);
     if (Date.now() - (Number(LS.get('gsecl_fresh_at')) || 0) < 60000) return;
     LS.set('gsecl_fresh_at', String(Date.now()));
     try { const regs = await navigator.serviceWorker?.getRegistrations?.(); await Promise.all((regs || []).filter(r => location.href.startsWith(r.scope)).map(r => r.unregister())); } catch (e) { /* none */ }
     try { const keys = await caches.keys(); await Promise.all(keys.filter(k => LOGBOOK ? k.startsWith('logbook:') : (k.startsWith('connect:') || k.indexOf(':') < 0)).map(k => caches.delete(k))); } catch (e) { /* none */ }
-    location.reload();
+    reload();
   }
   /** The administrator turned the whole system OFF (503, "suspended"): a screen nobody can close covers the page.
    *  "Try again" asks the service and loads the page again once it is back ON. Nothing stored here is removed. */
@@ -207,6 +217,7 @@
     }
   }
   async function apiGoogle(action, params, sheetOnly = false) {
+    if(updateBlocked) return {ok:false,error:'Update required',code:426};
     const url = CFG.scriptUrl;
     if (!url) return { ok: false, data: null, error: 'This copy of the web app is not configured (config.js).', code: 0 };
     const body = Object.assign({}, params || {}, { action });
@@ -628,5 +639,24 @@
     seen() {},
   };
 
+  if(!LOGBOOK){
+    let checking=false;
+    async function checkVersion(){
+      if(checking || updateBlocked || document.hidden || !navigator.onLine) return;
+      checking=true;
+      try{
+        const r=await fetch('config.js?versionCheck='+Date.now(),{cache:'no-store'});
+        if(r.ok){
+          const v=/"version"\s*:\s*"([^"]+)"/.exec(await r.text())?.[1];
+          if(v && v!==CFG.version) return freshCopy();
+        }
+        if(Session.token) await apiGoogle('ping',{},true);
+      }catch(e){ /* retry on reconnect */ }finally{checking=false;}
+    }
+    addEventListener('online',checkVersion);
+    document.addEventListener('visibilitychange',checkVersion);
+    setInterval(checkVersion,120000);
+    checkVersion();
+  }
   window.webApi = api; window.webSession = Session; window.webStore = SS; window.webOffer = offer; window.webToast = toast;
 })();

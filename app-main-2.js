@@ -2056,7 +2056,7 @@ $('alertClear').addEventListener('click', () => {
 });
 
 setInterval(() => {
-  if (window.SOLAR_ONLY) return;   // outside solar-entry sign-in: no generation data
+  if (window.COAL_APP || window.SOLAR_ONLY) return;   // outside solar-entry sign-in: no generation data
   tick++;
   const every = S.set.refresh;
   if (!appAuto()) { $('stampNext').textContent = S.loading ? 'Updating…' : 'Auto-refresh off · tap to refresh'; return; }
@@ -2073,4 +2073,4 @@ sendUnitLabels();
 // An outside solar-entry sign-in (role "solar") sees only the solar entry page (hysol.js): no generation data is read.
 const APP_SOLAR_ONLY = (() => { try { return typeof Native !== 'undefined' && Native.account && JSON.parse(Native.account() || '{}').role === 'solar'; } catch (e) { return false; } })();
 if (APP_SOLAR_ONLY) window.SOLAR_ONLY = true;
-else { render(); refreshAll(); setTimeout(bgAsk, 1500); }
+else if (!window.COAL_APP) { render(); refreshAll(); setTimeout(bgAsk, 1500); }

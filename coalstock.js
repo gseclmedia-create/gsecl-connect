@@ -88,7 +88,7 @@ async function spLoad(force = false, quiet = false) {
   if (r.ok) {
     const body = JSON.stringify(r.data), changed = body !== JSON.stringify(SP.data);
     SP.data = r.data; SP.last = Date.now(); SP.error = '';
-    Connect.cacheSet('coal_data', body);
+    if (!window.COAL_APP) Connect.cacheSet('coal_data', body);
     if (quiet && !changed) return spStamp();
   } else if (!quiet || !SP.data) {
     SP.error = /unknown action/i.test(r.error) ? 'The GSECL Connect script in the Google Sheet has not been updated yet, so coal stock data is not available. Paste the new Code.gs and deploy a new version.' : r.error;
@@ -514,7 +514,7 @@ function sUnloadEntered() {
 /** The railway side of the portal dashboard: pipeline summary and the 5-day forecast. */
 function sFois() {
   if (!appCan('rakes') || typeof kRakes !== 'function') return '';
-  const cols = ['UTPS', 'GTPS', 'WTPS'], rakes = kRakes().filter(r => cols.includes(SP_FOIS[r.station_to]));
+  const cols = window.COAL_APP && window.coalStation!=='CO' ? [window.coalStation] : ['UTPS', 'GTPS', 'WTPS'], rakes = kRakes().filter(r => cols.includes(SP_FOIS[r.station_to]));
   if (!rakes.length) return `<div class="card"><h2>Railway pipeline (FOIS)</h2>${spEmpty('No rake data on this phone yet. Open the Summary tab and tap “Refresh now”.')}</div>`;
   const n = (c, f) => rakes.filter(r => SP_FOIS[r.station_to] === c && f(r)).length;
   const tr = (label, f, cls = '') => `<tr class="${cls}"><td>${label}</td>${cols.map(c => `<td>${n(c, f)}</td>`).join('')}<td><b>${cols.reduce((t, c) => t + n(c, f), 0)}</b></td></tr>`;
@@ -545,7 +545,7 @@ function sTabEntry() {
   // Start the shared register request while the employee chooses an entry form.
   if (SP.form !== "rake" && (!SP.data.lock || RK_PLANTS.includes(SP.data.lock))) rkPrefetch();
   const seg = `<div class="seg" style="margin-bottom:10px;padding:3px">${[['stock', 'Coal / lignite stock'], ['unload', 'Rake unloading status'], ['rake', 'Rake entry']]
-    .map(([k, label]) => `<button class="${SP.form === k ? 'on' : ''}" data-sact="form" data-sarg="${k}" style="padding:8px 4px;font-size:12.5px">${label}</button>`).join('')}</div>`;
+    .filter(([k])=>!window.COAL_APP || RK_PLANTS.length || k==='stock').map(([k, label]) => `<button class="${SP.form === k ? 'on' : ''}" data-sact="form" data-sarg="${k}" style="padding:8px 4px;font-size:12.5px">${label}</button>`).join('')}</div>`;
   if (SP.form === 'rake') return seg + sRakeEntry();
   if (SP.form === 'unload') return seg + spMsg() + spSyncLine()
     + `<div class="card"><div class="note-src">Rake unloading status is not typed any more: it is worked out from each rake's receipt and release in Rake entry. Until a plant's first rake is entered, FOIS figures are shown for it. ${spBtn('Rake entry', 'form', 'rake')}</div></div>` + sUnloadTable();
@@ -721,7 +721,7 @@ window.show = show = v => {
   return spShow(v);
 };
 appApplyAccess();
-if (!appCan('generation') && !(typeof APP_SOLAR_ONLY !== 'undefined' && APP_SOLAR_ONLY)) show('connect');
+if (!window.COAL_APP && !appCan('generation') && !(typeof APP_SOLAR_ONLY !== 'undefined' && APP_SOLAR_ONLY)) show('connect');
 
 // ---------------------------------------------------------------- Profile: how often the coal sheet is re-read
 

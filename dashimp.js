@@ -67,6 +67,30 @@ function diParse(lines) {
   // generation is of the day before the report; stock is as on the report's day
   if (!out.date && out.coal_date) out.date = diAdd(out.coal_date, -1);
   if (!out.coal_date && out.date) out.coal_date = diAdd(out.date, 1);
+  if(out.morning){
+    const mu={};
+    // The reference PDF interleaves the grid column with the stock table.
+    const read=(pattern,offset=0,pattern2=null)=>{
+      const i=lines.findIndex(l=>pattern.test(l));
+      const m=i<0?null:(pattern2||pattern).exec(lines[i+offset]||'');
+      return m?Number(m[1].replace(/,/g,'')):null;
+    };
+    const grid={peak:read(/Gujarat Catered Max Generatio\w*\s+([\d,.]+)/i),
+      catered:read(/Gujarat Catered Total MUs?\s+([\d,.]+)/i),
+      gsecl:read(/in Gujarat\s+([\d,.]+)/i),
+      solar:read(/Solar Energy/i,1,/(?:^|\s)([\d,]+\.\d+)$/),
+      wind:read(/Wind Energy/i,1,/(?:^|\s)([\d,]+\.\d+)$/)};
+    if(Object.values(grid).every(x=>Number.isFinite(x)&&x>=0) && grid.catered>0 && grid.peak>0 &&
+       ['solar','wind','gsecl'].every(k=>grid[k]<=grid.catered)) out.grid=grid;
+    for(const line of lines){
+      const m=/^\s*(Coal|Lignite|Gas|Hydro|RE)\s+([\d,.]+)\s+([\d,.]+)\s+([\d,.]+)(?:\s|$)/i.exec(line);
+      if(!m) continue;
+      const k=['Coal','Lignite','Gas','Hydro','RE'].find(f=>f.toLowerCase()===m[1].toLowerCase());
+      if(mu[k]) throw new Error('Repeated generation row for '+k);
+      mu[k]=m.slice(2).map(v=>Number(v.replace(/,/g,'')));
+    }
+    if(Object.keys(mu).length===5 && Object.values(mu).every(v=>v.every(Number.isFinite))) out.morning_mu=mu;
+  }
   return out;
 }
 
@@ -76,15 +100,16 @@ async function diRead(file) {
   try {
     const lines = await hsPdfLines(new Uint8Array(await file.arrayBuffer()), 12), d = diParse(lines);
     if (!d.date) throw new Error('This does not look like the GSECL daily generation dashboard or the Morning Dashboard (no date found).');
-    if (!d.solar.length && !d.coal.length && !Object.keys(d.hydro).length) throw new Error('No solar, hydro or coal figures were found in the PDF.');
+    if (!d.morning_mu && !d.solar.length && !d.coal.length && !Object.keys(d.hydro).length) throw new Error('No solar, hydro or coal figures were found in the PDF.');
     DI.data = d;
   } catch (e) { DI.err = e.message || String(e); }
   DI.busy = false; soRender();
 }
 async function diSave() {
   if (!DI.data || DI.busy) return;
+  if(!confirm('Confirm the file figures for '+diDay(DI.data.date)+'? Once both solar and next-morning coal are verified, the two reports can be emailed to REPORT_TO.')) return;
   DI.busy = true; soRender();
-  const r = await conCall('dashboard_import', Object.assign({}, DI.data, {overwrite: DI.over}));
+  const r = await conCall('dashboard_import', Object.assign({}, DI.data, {overwrite: DI.over, confirm_file:true}));
   DI.busy = false;
   if (!r.ok) { DI.err = /unknown action/i.test(r.error) ? 'The GSECL Connect script has not been updated yet: paste the new Code.gs and deploy a new version.' : r.error; return soRender(); }
   const sent = DI.data; DI.data = null; DI.err = '';
@@ -108,7 +133,9 @@ function diCard() {
     ${DI.busy ? '<div class="note-src">Reading…</div>' : ''}${DI.err ? `<div class="alert err" style="margin:8px 0 0"><span>⚠</span><span>${esc(DI.err)}</span></div>` : ''}`;
   if (d) {
     h += `<div style="margin-top:10px;font-weight:700">${esc(DI.file)}</div>
-      <div class="vals" style="font-size:12.5px">${d.morning ? 'Morning Dashboard: coal stock only (its solar is a total, not by site). ' : ''}${d.solar.length || Object.keys(d.hydro).length ? `Solar and hydro: generation of <b>${esc(diDay(d.date))}</b> (previous day). ` : ''}${d.coal.length ? `Coal / lignite: stock as on <b>${esc(diDay(d.coal_date))}</b>.` : ''}</div>
+      <div class="vals" style="font-size:12.5px">${d.morning ? 'Morning Dashboard · RE includes renewables. Confirm site solar separately. ' : ''}${d.solar.length || Object.keys(d.hydro).length ? `Solar and hydro: generation of <b>${esc(diDay(d.date))}</b> (previous day). ` : ''}${d.coal.length ? `Coal / lignite: stock as on <b>${esc(diDay(d.coal_date))}</b>.` : ''}</div>
+      ${d.grid?`<p>Gujarat peak ${fmt(d.grid.peak,0)} MW · Catered ${fmt(d.grid.catered,3)} MU · GSECL ${fmt(d.grid.gsecl,2)} MU · Solar ${fmt(d.grid.solar,3)} MU · Wind ${fmt(d.grid.wind,3)} MU</p>`:d.morning?'Grid comparison unavailable from this file.':''}
+      ${d.morning_mu?`<table class="dt num"><tr><th>MU</th><th>Daily</th><th>MTD</th><th>YTD</th></tr>${Object.entries(d.morning_mu).map(([k,v])=>'<tr><td>'+k+'</td>'+v.map(x=>'<td>'+fmt(x,2)+'</td>').join('')+'</tr>').join('')}</table>`:d.morning?'Cumulative MU unavailable. Check the five fuel rows.':''}
       ${d.solar.length ? `<div style="overflow-x:auto;margin-top:6px"><table class="dt num"><tr><th style="text-align:left">Solar site</th><th>MU</th><th>Peak MW</th><th>MW</th></tr>
         ${d.solar.map(x => `<tr><td style="text-align:left">${esc(x.name)}</td><td>${fmt(x.mu, 3)}</td><td>${fmt(x.peak_mw, 2)}</td><td>${fmt(x.ic, 2)}</td></tr>`).join('')}
         <tr style="font-weight:700"><td style="text-align:left">${d.solar.length} sites</td><td>${fmt(tot, 3)}</td><td></td><td></td></tr></table></div>` : ''}

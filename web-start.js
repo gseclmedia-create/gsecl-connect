@@ -18,7 +18,7 @@
     // all fetched at once, run in page order (async = false): the start no longer waits for each file in turn
     await Promise.all(list.map(old => new Promise(ok => {
       const s = document.createElement('script');
-      if (old.dataset.src) { s.src = old.dataset.src; s.async = false; s.onload = ok; s.onerror = ok; } else { s.textContent = old.textContent; ok(); }
+      if (old.dataset.src) { s.src = old.dataset.src + (old.dataset.src.includes('?')?'&':'?') + 'release=' + encodeURIComponent(W.version); s.async = false; s.onload = ok; s.onerror = ok; } else { s.textContent = old.textContent; ok(); }
       document.body.appendChild(s); old.remove();
     })));
     // This browser's figures are copies of what the Android phones sent: never sent back as its own readings
