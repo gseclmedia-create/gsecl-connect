@@ -1,7 +1,7 @@
 // GSECL Connect for the web: keeps the app's own files on the device, so it opens quickly and without a network.
 // Calls to the GSECL Connect service and data sources always go to the network (nothing of them is stored here).
 // GSECL Connect and GSECL Logbook may share a site: each keeps (and clears) only its own copies.
-const APP = 'connect', VERSION = APP + ':3.39.6-web-917f3a1212';
+const APP = 'connect', VERSION = APP + ':3.40.2-web-d541835aa4';
 const mine = k => k.startsWith(APP + ':') || (APP === 'connect' && k.indexOf(':') < 0);   // Connect's copies before 3.29 had no prefix
 const FILES = ["./", "admin2.js", "admin3.js", "app-main-1.js", "app-main-2.js", "apple-touch-icon.png", "ask.js", "chartint.js", "chat.js", "coal-ui.js", "coal.js", "coalmap.js", "coalstock.js", "config.js", "connect.js", "dash2.js", "dashimp.js", "dataexp.js", "daypick.js", "dsm.js", "dsmlive.js", "energy.js", "genpages.js", "gerc.js", "gsecl_logo.png", "gujarat.js", "gujtrend.js", "hysol.js", "icon-192.png", "icon-512.png", "icon-maskable.png", "index.html", "leaflet.css", "leaflet.js", "loadfc.js", "logic.js", "manifest.webmanifest", "mode.js", "morning.js", "paf.js", "plan.js", "profile.js", "projects.js", "rake-entry.js", "rake-report.js", "sa.js", "safety.js", "srcmix.js", "stage3.js", "topbar.js", "trend.js", "viz.js", "web-bridge.js", "web-dsm.js", "web-start.js", "web.css", "work.js", "wtps8.js", "xlsx.js"];
 

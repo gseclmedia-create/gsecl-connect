@@ -1738,6 +1738,10 @@ $('accPass').addEventListener('click', () => { if (hasNative('changePassword')) 
 
 /** What's new in each version (Profile › About): interface and feature changes users notice, the newest first. */
 const RELEASE_NOTES = [
+  ['3.40.2', '22 Dec 2026', ['Profile › About now lists every version’s changes, including this one.', 'Super admin: Limit to one phone / Allow several phones on each person’s account screen. Super admin accounts always work on several phones.']],
+  ['3.40.1', '22 Dec 2026', ['Super admin: one-phone switch for an account (Manage people). Approval notifications for new phones and registrations go to super admins only.']],
+  ['3.40.0', '21 Dec 2026', ['Faster: the app now talks to the new GSECL server first. Coal stock, rake unloading, outages, units, shutdowns and efficiency are saved on the server.', 'Sign in on up to 3 phones at once. A new phone needs approval; releasing a phone signs it out.', 'Up to 10 e-mailed codes per day.']],
+  ['3.39.0', '20 Dec 2026', ['Solar: all 14 plants of the solar portal are monitored with live readings, inverters and charts.', 'Server health page for super admins: memory, disk and load, with alerts.']],
   ['3.37.6', '18 Dec 2026', ['Coal Summary uses station receipt and release times for detention and demurrage, with FOIS times for missing entries.']],
   ['3.37.5', '18 Dec 2026', ['Review FOIS times in Rake entry and export station corrections. Coal Summary shows inside rakes, detention and estimated demurrage.']],
   ['3.37.4', '18 Dec 2026', ['The solar relay phone checks GRIDConnect for measured MW, then uses available daily meter history to calculate output. Estimates and held readings show their source and time.']],

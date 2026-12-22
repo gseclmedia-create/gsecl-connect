@@ -493,7 +493,7 @@ function wStartForm(kind, arg = '') {
       ? `<div style="margin:12px 0 0">${wBtn('Block access', 'blockemp', arg)} <span class="muted" style="font-size:12px">signs them out on every phone; they cannot sign in until unblocked</span></div>`
       : `<div class="alert err" style="margin:10px 0"><span>⛔</span><span><b>Access blocked</b>${b ? ` on ${esc(conDate(b.at))} by ${esc(b.by_name || b.by)}${b.reason ? ': ' + esc(b.reason) : ''}` : ''}.</span></div>${wBtn('Unblock', 'unblockemp', arg, true)}`;
     const lk = e.locked, lockLine = !arg || !lk ? '' : `<div class="alert err" style="margin:0 0 10px"><span>🔒</span><span><b>Account locked</b>: ${esc(lk.why)} · opens by itself in ${lk.mins} min.</span></div>${sup ? wBtn('Unlock now', 'unlockacc', arg, true) + ' ' : ''}`;
-    f = {kind, title: arg ? `Employee ${arg}` : 'Add an employee', ctx: {emp_no: arg, isNew: !arg}, fields, extra: arg ? lockLine + phone + wBtn('Reset password', 'resetpw', arg) + (phones.length ? ' ' + wBtn('Release phone', 'reldev', arg) : '') + blockLine : ''};
+    f = {kind, title: arg ? `Employee ${arg}` : 'Add an employee', ctx: {emp_no: arg, isNew: !arg}, fields, extra: arg ? lockLine + phone + wBtn('Reset password', 'resetpw', arg) + (phones.length ? ' ' + wBtn('Release phone', 'reldev', arg) : '') + (sup && e.role !== 'superadmin' ? ' ' + wBtn(e.one_device ? 'Allow several phones' : 'Limit to one phone', 'onedev', arg + '|' + (e.one_device ? '0' : '1')) : '') + blockLine : ''};
   }
   W.form = f; W.error = ''; W.note = '';
   conRender(); window.scrollTo({top: 0});
@@ -639,6 +639,13 @@ document.addEventListener('click', async e => {
       const r = await conCall('device_decide', {id: +arg, approve, note});
       if (!r.ok) { W.error = r.error; return conRender(); }
       await wOpen('devreq', true); W.note = r.data.message; return conRender();
+    }
+    case 'onedev': {
+      const [no, on] = arg.split('|');
+      if (!confirm(on === '1' ? `Limit employee ${no} to one phone? Their other phones are signed out.` : `Allow employee ${no} to use up to 3 phones?`)) return;
+      const r = await conCall('set_one_device', {emp_no: no, on: on === '1'});
+      if (!r.ok) return alert(r.error);
+      alert(r.data.message || 'Saved'); W.form = null; return wOpen('admin', true);
     }
     case 'revdev': {
       const [no, key] = arg.split('|');
